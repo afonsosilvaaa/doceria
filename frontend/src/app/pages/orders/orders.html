@@ -1,0 +1,159 @@
+<section class="orders-section">
+  <div class="container">
+    <div class="orders-top">
+      <span class="section-eyebrow">Sua conta</span>
+      <h1>Meus pedidos e cupons</h1>
+      <p>
+        @if (auth.currentUser(); as user) {
+          Histórico salvo para <strong>{{ user.name }}</strong> ({{ user.email }}).
+        } @else {
+          Entre na sua conta para acompanhar todos os seus pedidos e cupons de recompensa em qualquer dispositivo.
+        }
+      </p>
+    </div>
+
+    @if (cart.personalCoupons().length > 0) {
+      <div class="contact-card coupons-section">
+        <h2>Seus cupons de recompensa</h2>
+        <div class="coupon-list">
+          @for (coupon of cart.personalCoupons(); track coupon.code) {
+            <div class="reward-banner" [class.coupon-used]="isCouponUsed(coupon)">
+              <div class="reward-row">
+                <span class="reward-badge">
+                  {{ isCouponUsed(coupon) ? 'Já utilizado' : '20% OFF disponível' }}
+                </span>
+                <span class="reward-code">{{ coupon.code }}</span>
+              </div>
+              <p>{{ coupon.description }}</p>
+              @if (!isCouponUsed(coupon)) {
+                <div class="pix-actions">
+                  <button
+                    type="button"
+                    class="btn btn-outline small-btn"
+                    (click)="copyText(coupon.code, 'c-' + coupon.code)"
+                  >
+                    {{ copiedKey() === 'c-' + coupon.code ? 'Copiado!' : 'Copiar código' }}
+                  </button>
+                  <a class="btn btn-primary small-btn" routerLink="/" fragment="cardapio">
+                    Usar no cardápio
+                  </a>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    }
+
+    @if (loading()) {
+      <div class="contact-card orders-empty">
+        <p>Carregando seus pedidos...</p>
+      </div>
+    } @else if (orders().length === 0) {
+      <div class="contact-card orders-empty">
+        <h2>Nenhum pedido ainda</h2>
+        <p>
+          Faça sua primeira compra para receber automaticamente um cupom exclusivo de
+          <strong>20% de desconto</strong> para o próximo pedido!
+        </p>
+        <a class="btn btn-primary" routerLink="/" fragment="cardapio">Ver cardápio</a>
+      </div>
+    } @else {
+      <div class="orders-list">
+        @for (order of orders(); track order.id) {
+          <article class="contact-card order-card">
+            <div class="order-head">
+              <div>
+                <strong>Pedido {{ order.id }}</strong>
+                <span class="order-date">{{ formatDate(order.createdAt) }}</span>
+              </div>
+              <span
+                class="status-pill"
+                [class.paid]="order.payment?.status === 'pago' || order.status === 'confirmado'"
+                [class.waiting]="order.payment?.status === 'aguardando_pix'"
+              >
+                {{ statusLabel(order) }}
+              </span>
+            </div>
+
+            @if (order.items && order.items.length > 0) {
+              <ul class="order-items">
+                @for (item of order.items; track item.productId) {
+                  <li>
+                    <span>{{ item.quantity }}× {{ item.title }}</span>
+                    <strong>{{ cart.formatPrice(item.lineTotal) }}</strong>
+                  </li>
+                }
+              </ul>
+            }
+
+            <div class="order-meta">
+              <div>
+                @if (order.payment) {
+                  <span>Pagamento: <strong>{{ paymentLabels[order.payment.method] }}</strong></span>
+                }
+                @if (order.couponCode) {
+                  <span> · Cupom <strong>{{ order.couponCode }}</strong> (− {{ cart.formatPrice(order.discount) }})</span>
+                }
+              </div>
+              <div class="order-total">
+                Total: <strong>{{ cart.formatPrice(order.total) }}</strong>
+                <small> · {{ cart.formatPrice(order.donatedAmount) }} para resgate</small>
+              </div>
+            </div>
+
+            @if (order.rewardCoupon; as rc) {
+              <div class="order-reward-note">
+                Recompensa gerada: <strong>{{ rc.code }}</strong> (20% OFF
+                {{ rc.usedAt ? '· já usado' : '· disponível' }})
+              </div>
+            }
+
+            @if (order.payment?.method === 'pix' && order.pix?.code) {
+              <div class="pix-actions">
+                <button
+                  type="button"
+                  class="btn btn-outline small-btn"
+                  (click)="togglePix(order.id)"
+                >
+                  {{ expandedPixId() === order.id ? 'Ocultar Pix' : 'Ver código / QR Pix' }}
+                </button>
+                @if (order.payment?.status !== 'pago') {
+                  <button
+                    type="button"
+                    class="btn btn-primary small-btn"
+                    [disabled]="confirmingId() === order.id"
+                    (click)="confirmPix(order.id)"
+                  >
+                    {{ confirmingId() === order.id ? 'Confirmando...' : 'Já fiz o Pix' }}
+                  </button>
+                }
+              </div>
+
+              @if (expandedPixId() === order.id) {
+                <div class="pix-panel" [class.no-qr]="!safeQr(order)">
+                  @if (safeQr(order); as qrHtml) {
+                    <div class="pix-qr" [innerHTML]="qrHtml"></div>
+                  }
+                  <div class="pix-details">
+                    <span class="pix-label">Pix Copia e Cola:</span>
+                    <textarea class="pix-copy-area" rows="3" readonly [value]="order.pix?.code"></textarea>
+                    <div class="pix-actions">
+                      <button
+                        type="button"
+                        class="btn btn-outline small-btn"
+                        (click)="copyText(order.pix?.code ?? '', 'p-' + order.id)"
+                      >
+                        {{ copiedKey() === 'p-' + order.id ? 'Copiado!' : 'Copiar código Pix' }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              }
+            }
+          </article>
+        }
+      </div>
+    }
+  </div>
+</section>

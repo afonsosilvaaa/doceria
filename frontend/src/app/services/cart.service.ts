@@ -1,9 +1,60 @@
-import { Injectable, computed, signal } from '@angular/core';
-import { CartItem, Coupon, OrderSummary, Product } from '../models/shop.models';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import {
+  CartItem,
+  CheckoutPayload,
+  Coupon,
+  OrderSummary,
+  PaymentMethod,
+  Product,
+  SavedAddress,
+} from '../models/shop.models';
+import { AuthService } from './auth.service';
+
+export const STORE_WHATSAPP_NUMBER = '5511999990000';
+export const STORE_ADDRESS = 'Rua dos Bigodes, 248 — Centro';
+export const PIX_KEY = 'pagamentos@candycat.com.br';
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  pix: 'Pix',
+  credito: 'Cartão de crédito',
+  debito: 'Cartão de débito',
+  dinheiro: 'Dinheiro',
+};
 
 const API_BASE = 'http://localhost:3000/api';
 const BAG_STORAGE_KEY = 'candy_cat_bag';
+const LOCAL_COUPONS_KEY = 'candy_cat_reward_coupons';
+const LOCAL_ORDERS_KEY = 'candy_cat_local_orders';
 const DONATION_RATE = 0.15;
+
+function crc16Ccitt(payload: string): string {
+  let crc = 0xffff;
+  for (let i = 0; i < payload.length; i++) {
+    crc ^= payload.charCodeAt(i) << 8;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x8000) !== 0 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+function buildLocalPixCode(amount: number, txid: string): string {
+  const tlv = (id: string, val: string) => `${id}${String(val.length).padStart(2, '0')}${val}`;
+  const cleanTxid = txid.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 25) || '***';
+  const body =
+    tlv('00', '01') +
+    tlv('01', '12') +
+    tlv('26', tlv('00', 'br.gov.bcb.pix') + tlv('01', PIX_KEY)) +
+    tlv('52', '0000') +
+    tlv('53', '986') +
+    (amount > 0 ? tlv('54', amount.toFixed(2)) : '') +
+    tlv('58', 'BR') +
+    tlv('59', 'CANDY CAT DOCERIA') +
+    tlv('60', 'SAO PAULO') +
+    tlv('62', tlv('05', cleanTxid)) +
+    '6304';
+  return `${body}${crc16Ccitt(body)}`;
+}
 
 const DEFAULT_PRODUCTS: Product[] = [
   {
@@ -67,8 +118,11 @@ const DEFAULT_COUPONS: Coupon[] = [
 
 @Injectable({ providedIn: 'root' })
 export class CartService {
+  private readonly auth = inject(AuthService);
+
   readonly products = signal<Product[]>(DEFAULT_PRODUCTS);
   readonly availableCoupons = signal<Coupon[]>(DEFAULT_COUPONS);
+  readonly personalCoupons = signal<Coupon[]>(this.loadLocalRewardCoupons());
   readonly items = signal<CartItem[]>(this.loadBag());
   readonly drawerOpen = signal(false);
 
@@ -76,6 +130,10 @@ export class CartService {
   readonly couponError = signal('');
   readonly lastOrder = signal<OrderSummary | null>(null);
   readonly checkingOut = signal(false);
+
+  readonly activePersonalCoupons = computed(() =>
+    this.personalCoupons().filter((c) => !c.usedAt),
+  );
 
   readonly itemCount = computed(() => this.items().reduce((sum, item) => sum + item.quantity, 0));
 
@@ -101,6 +159,7 @@ export class CartService {
 
   constructor() {
     void this.syncCatalogFromBackend();
+    void this.refreshPersonalCoupons();
   }
 
   openDrawer(): void {
@@ -156,7 +215,7 @@ export class CartService {
     this.saveBag();
   }
 
-  async applyCoupon(rawCode: string): Promise<boolean> {
+  async applyCoupon(rawCode: string, emailOverride?: string): Promise<boolean> {
     this.couponError.set('');
     const code = rawCode.trim().toUpperCase();
     if (!code) {
@@ -170,11 +229,16 @@ export class CartService {
       return false;
     }
 
+    const email = (emailOverride ?? this.auth.currentUser()?.email ?? '').trim().toLowerCase() || undefined;
+
     try {
       const res = await fetch(`${API_BASE}/coupons/validate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, subtotal }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...this.auth.getAuthHeaders(),
+        },
+        body: JSON.stringify({ code, subtotal, email }),
       });
       const data = (await res.json()) as { valid?: boolean; coupon?: Coupon; message?: string };
       if (!res.ok || !data.valid || !data.coupon) {
@@ -188,53 +252,245 @@ export class CartService {
     }
   }
 
+  async refreshPersonalCoupons(emailOverride?: string): Promise<void> {
+    const email = (emailOverride ?? this.auth.currentUser()?.email ?? '').trim().toLowerCase();
+    const token = this.auth.getToken();
+    if (!email && !token) return;
+
+    try {
+      const qs = email ? `?email=${encodeURIComponent(email)}` : '';
+      const res = await fetch(`${API_BASE}/coupons/mine${qs}`, {
+        headers: { ...this.auth.getAuthHeaders() },
+      });
+      if (res.ok) {
+        const list = (await res.json()) as Coupon[];
+        if (Array.isArray(list)) {
+          this.personalCoupons.set(list);
+          this.saveLocalRewardCoupons(list);
+        }
+      }
+    } catch {
+      // Mantém cupons locais se offline
+    }
+  }
+
   removeCoupon(): void {
     this.appliedCoupon.set(null);
     this.couponError.set('');
   }
 
-  async checkout(): Promise<void> {
-    if (this.items().length === 0 || this.checkingOut()) return;
+  clearPersonalCoupons(): void {
+    if (this.appliedCoupon()?.personal) {
+      this.appliedCoupon.set(null);
+    }
+    this.personalCoupons.set([]);
+    this.saveLocalRewardCoupons([]);
+  }
+
+  async checkout(
+    details: CheckoutPayload,
+  ): Promise<{ ok: boolean; order?: OrderSummary; message?: string }> {
+    if (this.items().length === 0 || this.checkingOut()) {
+      return { ok: false, message: 'Sua sacola está vazia.' };
+    }
 
     this.checkingOut.set(true);
+    const itemsSnapshot = this.items().map((i) => ({
+      productId: i.product.id,
+      title: i.product.title,
+      unitPrice: i.product.price,
+      quantity: i.quantity,
+      lineTotal: Number((i.product.price * i.quantity).toFixed(2)),
+    }));
+    const subtotalSnapshot = this.subtotal();
+    const discountSnapshot = this.discount();
+    const totalSnapshot = this.total();
+    const donatedSnapshot = this.donatedAmount();
+    const couponCodeSnapshot = this.appliedCoupon()?.code ?? null;
+
     const payload = {
       items: this.items().map((i) => ({ productId: i.product.id, quantity: i.quantity })),
-      couponCode: this.appliedCoupon()?.code ?? null,
+      couponCode: couponCodeSnapshot,
+      customer: details.customer,
+      delivery: details.delivery,
+      payment: details.payment,
     };
 
     try {
       const res = await fetch(`${API_BASE}/orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...this.auth.getAuthHeaders(),
+        },
         body: JSON.stringify(payload),
       });
       if (res.ok) {
-        const order = (await res.json()) as {
-          id: string;
-          total: number;
-          discount: number;
-          donatedAmount: number;
-          couponCode: string | null;
-        };
-        this.lastOrder.set({ ...order, syncedWithBackend: true });
+        const order = (await res.json()) as OrderSummary;
+        const enriched: OrderSummary = { ...order, syncedWithBackend: true };
+        this.lastOrder.set(enriched);
         this.clearBag();
-        return;
+        void this.syncCatalogFromBackend();
+        void this.refreshPersonalCoupons(details.customer.email);
+        return { ok: true, order: enriched };
       }
+      const errData = (await res.json().catch(() => ({}))) as { message?: string };
+      return { ok: false, message: errData.message ?? 'Não foi possível concluir o pedido.' };
     } catch {
       // Sem backend conectado: confirma o pedido localmente como demonstração.
     } finally {
       this.checkingOut.set(false);
     }
 
-    this.lastOrder.set({
-      id: `CC-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
-      total: this.total(),
-      discount: this.discount(),
-      donatedAmount: this.donatedAmount(),
-      couponCode: this.appliedCoupon()?.code ?? null,
+    const localId = `CC-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const txid = localId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    const localOrders = this.loadLocalOrders();
+    const alreadyBought = localOrders.some(
+      (o) => o.customer?.email?.toLowerCase() === details.customer.email.toLowerCase(),
+    );
+    const alreadyHasReward = this.personalCoupons().some((c) => c.source === 'primeira_compra');
+
+    let rewardCoupon: Coupon | null = null;
+    if (!alreadyBought && !alreadyHasReward) {
+      rewardCoupon = {
+        code: `VOLTE20-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+        description: '20% de desconto — recompensa pela sua primeira compra!',
+        type: 'percent',
+        value: 20,
+        minSubtotal: 0,
+        singleUse: true,
+        personal: true,
+        source: 'primeira_compra',
+        usedAt: null,
+      };
+    }
+
+    const localOrder: OrderSummary = {
+      id: localId,
+      items: itemsSnapshot,
+      subtotal: subtotalSnapshot,
+      total: totalSnapshot,
+      discount: discountSnapshot,
+      donatedAmount: donatedSnapshot,
+      couponCode: couponCodeSnapshot,
+      rewardCoupon,
+      customer: details.customer,
+      delivery: details.delivery,
+      payment: {
+        ...details.payment,
+        status: details.payment.method === 'pix' ? 'aguardando_pix' : 'aguardando_pagamento',
+      },
+      pix:
+        details.payment.method === 'pix'
+          ? {
+              key: PIX_KEY,
+              txid,
+              amount: totalSnapshot,
+              code: buildLocalPixCode(totalSnapshot, txid),
+            }
+          : null,
+      status: 'recebido',
+      createdAt: new Date().toISOString(),
       syncedWithBackend: false,
-    });
+    };
+
+    if (couponCodeSnapshot) {
+      const updatedCoupons = this.personalCoupons().map((c) =>
+        c.code === couponCodeSnapshot ? { ...c, usedAt: new Date().toISOString() } : c,
+      );
+      this.personalCoupons.set(updatedCoupons);
+      this.saveLocalRewardCoupons(updatedCoupons);
+    }
+
+    if (rewardCoupon) {
+      const nextCoupons = [rewardCoupon, ...this.personalCoupons()];
+      this.personalCoupons.set(nextCoupons);
+      this.saveLocalRewardCoupons(nextCoupons);
+    }
+
+    this.saveLocalOrders([localOrder, ...localOrders].slice(0, 20));
+    this.lastOrder.set(localOrder);
     this.clearBag();
+    return { ok: true, order: localOrder };
+  }
+
+  async confirmPixPayment(orderId: string): Promise<OrderSummary | null> {
+    try {
+      const res = await fetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}/confirm-pix`, {
+        method: 'PATCH',
+        headers: { ...this.auth.getAuthHeaders() },
+      });
+      if (res.ok) {
+        const updated = (await res.json()) as OrderSummary;
+        const enriched: OrderSummary = { ...updated, syncedWithBackend: true };
+        if (this.lastOrder()?.id === orderId) {
+          this.lastOrder.set(enriched);
+        }
+        return enriched;
+      }
+    } catch {
+      // Fallback local
+    }
+
+    const updatedLocal = this.loadLocalOrders().map((o) =>
+      o.id === orderId
+        ? {
+            ...o,
+            status: 'confirmado',
+            payment: o.payment ? { ...o.payment, status: 'pago' as const } : undefined,
+          }
+        : o,
+    );
+    this.saveLocalOrders(updatedLocal);
+    const match = updatedLocal.find((o) => o.id === orderId) ?? null;
+    if (match && this.lastOrder()?.id === orderId) {
+      this.lastOrder.set(match);
+    }
+    return match;
+  }
+
+  async fetchMyOrders(): Promise<OrderSummary[]> {
+    const token = this.auth.getToken();
+    if (token) {
+      try {
+        const res = await fetch(`${API_BASE}/orders/mine`, {
+          headers: { ...this.auth.getAuthHeaders() },
+        });
+        if (res.ok) {
+          const rows = (await res.json()) as OrderSummary[];
+          return rows.map((r) => ({ ...r, syncedWithBackend: true }));
+        }
+      } catch {
+        // Fallback local
+      }
+    }
+    return this.loadLocalOrders();
+  }
+
+  async fetchSavedAddressesFromApi(): Promise<SavedAddress[] | null> {
+    if (!this.auth.getToken()) return null;
+    try {
+      const res = await fetch(`${API_BASE}/addresses`, {
+        headers: { ...this.auth.getAuthHeaders() },
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as SavedAddress[];
+    } catch {
+      return null;
+    }
+  }
+
+  async deleteSavedAddressFromApi(addressId: string): Promise<boolean> {
+    if (!this.auth.getToken()) return false;
+    try {
+      const res = await fetch(`${API_BASE}/addresses/${encodeURIComponent(addressId)}`, {
+        method: 'DELETE',
+        headers: { ...this.auth.getAuthHeaders() },
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   dismissOrderSummary(): void {
@@ -253,9 +509,14 @@ export class CartService {
   }
 
   private applyCouponLocally(code: string, subtotal: number): boolean {
-    const coupon = this.availableCoupons().find((c) => c.code === code);
+    const all = [...this.personalCoupons(), ...this.availableCoupons()];
+    const coupon = all.find((c) => c.code === code);
     if (!coupon) {
       this.couponError.set('Cupom não encontrado ou expirado.');
+      return false;
+    }
+    if (coupon.singleUse && coupon.usedAt) {
+      this.couponError.set('Este cupom já foi utilizado.');
       return false;
     }
     if (subtotal < coupon.minSubtotal) {
@@ -316,6 +577,44 @@ export class CartService {
   private saveBag(): void {
     try {
       localStorage.setItem(BAG_STORAGE_KEY, JSON.stringify(this.items()));
+    } catch {
+      // Ignora ambientes sem localStorage
+    }
+  }
+
+  private loadLocalRewardCoupons(): Coupon[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_COUPONS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as Coupon[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveLocalRewardCoupons(coupons: Coupon[]): void {
+    try {
+      localStorage.setItem(LOCAL_COUPONS_KEY, JSON.stringify(coupons));
+    } catch {
+      // Ignora ambientes sem localStorage
+    }
+  }
+
+  private loadLocalOrders(): OrderSummary[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_ORDERS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as OrderSummary[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveLocalOrders(orders: OrderSummary[]): void {
+    try {
+      localStorage.setItem(LOCAL_ORDERS_KEY, JSON.stringify(orders));
     } catch {
       // Ignora ambientes sem localStorage
     }

@@ -1,14 +1,14 @@
 import { Router } from 'express';
-import { PRODUCTS } from '../data/catalog.js';
+import { getProductById, listProducts } from '../data/database.js';
 
 const router = Router();
 
 router.get('/', (_req, res) => {
-  res.json(PRODUCTS);
+  res.json(listProducts());
 });
 
 router.get('/:id', (req, res) => {
-  const product = PRODUCTS.find((item) => item.id === req.params.id);
+  const product = getProductById(req.params.id);
   if (!product) {
     return res.status(404).json({ message: 'Produto não encontrado.' });
   }

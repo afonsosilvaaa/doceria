@@ -149,6 +149,24 @@
             </div>
           }
 
+          @if (cart.activePersonalCoupons().length > 0) {
+            <div class="coupon-hints">
+              <span class="hints-title">Seu cupom de recompensa (uso único):</span>
+              <div class="hints-list">
+                @for (coupon of cart.activePersonalCoupons(); track coupon.code) {
+                  <button
+                    type="button"
+                    class="coupon-chip"
+                    [title]="coupon.description"
+                    (click)="quickApply(coupon.code)"
+                  >
+                    {{ coupon.code }} · {{ coupon.value }}% OFF
+                  </button>
+                }
+              </div>
+            </div>
+          }
+
           <div class="coupon-hints">
             <span class="hints-title">Cupons disponíveis:</span>
             <div class="hints-list">
@@ -190,10 +208,9 @@
         <button
           type="button"
           class="btn btn-primary submit-btn"
-          [disabled]="cart.checkingOut()"
-          (click)="cart.checkout()"
+          (click)="goToCheckout()"
         >
-          {{ cart.checkingOut() ? 'Finalizando...' : 'Finalizar pedido' }}
+          Finalizar pedido
         </button>
       </div>
     }

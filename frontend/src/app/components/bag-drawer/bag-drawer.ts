@@ -1,6 +1,6 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { CartService } from '../../services/cart.service';
 
 @Component({
@@ -11,6 +11,7 @@ import { CartService } from '../../services/cart.service';
 })
 export class BagDrawer {
   protected readonly cart = inject(CartService);
+  private readonly router = inject(Router);
   protected readonly couponInput = signal('');
 
   protected async applyCoupon(): Promise<void> {
@@ -23,5 +24,10 @@ export class BagDrawer {
   protected async quickApply(code: string): Promise<void> {
     this.couponInput.set(code);
     await this.applyCoupon();
+  }
+
+  protected goToCheckout(): void {
+    this.cart.closeDrawer();
+    void this.router.navigateByUrl('/finalizar-pedido');
   }
 }

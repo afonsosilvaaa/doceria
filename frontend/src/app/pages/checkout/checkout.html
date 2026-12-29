@@ -1,0 +1,696 @@
+<section class="checkout-section">
+  <div class="container">
+    @if (cart.items().length === 0 && !confirmedOrder()) {
+      <div class="checkout-empty contact-card">
+        <span class="section-eyebrow">Finalizar pedido</span>
+        <h1>Sua sacola está vazia</h1>
+        <p>Adicione seus doces favoritos antes de preencher os dados e escolher o pagamento.</p>
+        <a class="btn btn-primary" routerLink="/" fragment="cardapio">Ver cardápio</a>
+      </div>
+    } @else {
+      <div class="checkout-top">
+        <span class="section-eyebrow">Finalizar pedido</span>
+        <h1>
+          @if (step() === 'details') {
+            Seus dados e endereço
+          } @else if (step() === 'payment') {
+            Forma de pagamento
+          } @else {
+            Pedido confirmado!
+          }
+        </h1>
+
+        <ol class="stepper" aria-label="Etapas do pedido">
+          <li
+            class="stepper-item"
+            [class.active]="step() === 'details'"
+            [class.completed]="step() === 'payment' || step() === 'confirmation'"
+          >
+            <span class="step-dot">1</span>
+            <span>Dados e endereço</span>
+          </li>
+          <li
+            class="stepper-item"
+            [class.active]="step() === 'payment'"
+            [class.completed]="step() === 'confirmation'"
+          >
+            <span class="step-dot">2</span>
+            <span>Pagamento</span>
+          </li>
+          <li class="stepper-item" [class.active]="step() === 'confirmation'">
+            <span class="step-dot">3</span>
+            <span>Confirmação</span>
+          </li>
+        </ol>
+      </div>
+
+      @if (step() === 'confirmation' && confirmedOrder(); as order) {
+        <div class="confirmation-card contact-card" role="status">
+          <div class="confirm-icon" aria-hidden="true">✓</div>
+          <h2>Obrigada pelo seu pedido!</h2>
+          <p class="confirm-code">
+            Código do pedido: <strong>{{ order.id }}</strong>
+          </p>
+
+          <div class="confirm-grid">
+            <div class="confirm-block">
+              <h3>Cliente</h3>
+              <p><strong>{{ order.customer?.name }}</strong></p>
+              <p>{{ order.customer?.email }}</p>
+              <p>{{ order.customer?.phone }}</p>
+            </div>
+            <div class="confirm-block">
+              <h3>{{ order.delivery?.mode === 'retirada' ? 'Retirada' : 'Entrega' }}</h3>
+              <p>{{ formatOrderDelivery(order) }}</p>
+            </div>
+            <div class="confirm-block">
+              <h3>Pagamento</h3>
+              @if (order.payment; as pay) {
+                <p><strong>{{ paymentLabels[pay.method] }}</strong></p>
+                @if (pay.method === 'dinheiro' && pay.changeFor !== null) {
+                  <p>Troco para {{ cart.formatPrice(pay.changeFor) }}</p>
+                }
+              }
+              <p class="confirm-total">
+                Total: <strong>{{ cart.formatPrice(order.total) }}</strong>
+                @if (order.couponCode) {
+                  <span> (cupom {{ order.couponCode }})</span>
+                }
+              </p>
+            </div>
+          </div>
+
+          @if (order.rewardCoupon; as reward) {
+            <div class="reward-banner">
+              <span class="reward-badge">Recompensa 1ª compra</span>
+              <h3>Você ganhou 20% de desconto para o próximo pedido!</h3>
+              <p>
+                Como agradecimento pela sua primeira compra na Candy Cat, use este cupom exclusivo
+                de uso único na próxima vez que pedir:
+              </p>
+              <div class="reward-row">
+                <span class="reward-code">{{ reward.code }}</span>
+                <button
+                  type="button"
+                  class="btn btn-outline pix-copy-btn"
+                  (click)="copyRewardCoupon()"
+                >
+                  {{ rewardCopied() ? 'Cupom copiado!' : 'Copiar cupom' }}
+                </button>
+              </div>
+            </div>
+          }
+
+          @if (order.payment?.method === 'pix') {
+            <div class="pix-panel" [class.no-qr]="!pixQrSafeHtml()">
+              @if (pixQrSafeHtml(); as qrHtml) {
+                <div class="pix-qr" [innerHTML]="qrHtml"></div>
+              }
+              <div class="pix-details">
+                <div class="reward-row">
+                  <strong>Pagamento via Pix — {{ cart.formatPrice(order.total) }}</strong>
+                  @if (order.payment?.status === 'pago') {
+                    <span class="status-pill paid">Pagamento confirmado</span>
+                  } @else {
+                    <span class="status-pill waiting">Aguardando Pix</span>
+                  }
+                </div>
+                <span class="pix-label">
+                  Chave Pix (e-mail): <strong>{{ order.pix?.key ?? pixKey }}</strong>
+                </span>
+                @if (order.pix?.code; as brCode) {
+                  <span class="pix-label">Pix Copia e Cola:</span>
+                  <textarea class="pix-copy-area" rows="3" readonly [value]="brCode"></textarea>
+                }
+                <div class="pix-actions">
+                  @if (order.pix?.code) {
+                    <button
+                      type="button"
+                      class="btn btn-primary pix-copy-btn"
+                      (click)="copyPixCode()"
+                    >
+                      {{ pixCodeCopied() ? 'Código copiado!' : 'Copiar Pix Copia e Cola' }}
+                    </button>
+                  }
+                  <button
+                    type="button"
+                    class="btn btn-outline pix-copy-btn"
+                    (click)="copyPixKey()"
+                  >
+                    {{ pixCopied() ? 'Chave copiada!' : 'Copiar chave' }}
+                  </button>
+                  @if (order.payment?.status !== 'pago') {
+                    <button
+                      type="button"
+                      class="btn btn-outline pix-copy-btn"
+                      [disabled]="confirmingPix()"
+                      (click)="markPixPaid()"
+                    >
+                      {{ confirmingPix() ? 'Confirmando...' : 'Já fiz o Pix' }}
+                    </button>
+                  }
+                </div>
+              </div>
+            </div>
+          }
+
+          <p class="charity-note">
+            <strong>{{ cart.formatPrice(order.donatedAmount) }}</strong> deste pedido será destinado
+            a abrigos e resgate de gatos.
+          </p>
+
+          <p class="sync-note">
+            @if (order.syncedWithBackend) {
+              Pedido registrado com sucesso na API da Candy Cat.
+            } @else {
+              Pedido salvo em modo demonstração (backend desconectado).
+            }
+          </p>
+
+          <div class="confirm-actions">
+            <a
+              class="btn btn-whatsapp"
+              [href]="whatsappUrl()"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+                <path
+                  d="M20.5 11.7a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.5-4.7A8.5 8.5 0 1 1 20.5 11.7Z"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M9.4 8.7c-.2-.4-.4-.4-.6-.4h-.5c-.2 0-.5.1-.7.3-.2.3-.9.9-.9 2.1s.9 2.4 1 2.6c.2.2 1.8 2.8 4.4 3.8 2.2.8 2.6.7 3 .6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2-.1-.1-.2-.2-.5-.3l-1.5-.7c-.2-.1-.4-.1-.6.1l-.7.8c-.1.1-.3.2-.5.1-.3-.1-1.1-.4-2.1-1.3-.8-.7-1.3-1.5-1.5-1.8-.1-.2 0-.4.1-.5l.4-.5c.1-.1.2-.3.2-.4 0-.2 0-.3-.1-.4l-.6-1.5Z"
+                  fill="currentColor"
+                />
+              </svg>
+              Falar no WhatsApp sobre este pedido
+            </a>
+            <button type="button" class="btn btn-primary" (click)="finishAndGoHome()">
+              Voltar ao início
+            </button>
+          </div>
+        </div>
+      } @else {
+        <div class="checkout-layout">
+          <div class="checkout-main contact-card">
+            @if (error()) {
+              <p class="form-error checkout-error" role="alert">{{ error() }}</p>
+            }
+
+            @if (step() === 'details') {
+              <form class="contact-form" (ngSubmit)="goToPayment()" novalidate>
+                <div class="form-group-block">
+                  <h2>Informações de contato</h2>
+                  <div class="form-grid">
+                    <label class="field span-2">
+                      <span>Nome completo *</span>
+                      <input
+                        type="text"
+                        name="name"
+                        required
+                        autocomplete="name"
+                        placeholder="Ex: Maria Silva"
+                        [ngModel]="name()"
+                        (ngModelChange)="name.set($event)"
+                      />
+                    </label>
+
+                    <label class="field">
+                      <span>E-mail *</span>
+                      <input
+                        type="email"
+                        name="email"
+                        required
+                        autocomplete="email"
+                        placeholder="voce@email.com"
+                        [ngModel]="email()"
+                        (ngModelChange)="email.set($event)"
+                      />
+                    </label>
+
+                    <label class="field">
+                      <span>Telefone / WhatsApp *</span>
+                      <input
+                        type="tel"
+                        name="phone"
+                        required
+                        autocomplete="tel"
+                        placeholder="(11) 99999-0000"
+                        [ngModel]="phone()"
+                        (ngModelChange)="onPhoneChange($event)"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div class="form-group-block">
+                  <h2>Como deseja receber?</h2>
+                  <div class="option-grid two-cols" role="radiogroup" aria-label="Tipo de entrega">
+                    <button
+                      type="button"
+                      class="choice-card"
+                      [class.selected]="deliveryMode() === 'entrega'"
+                      role="radio"
+                      [attr.aria-checked]="deliveryMode() === 'entrega'"
+                      (click)="selectDeliveryMode('entrega')"
+                    >
+                      <span class="choice-radio" aria-hidden="true"></span>
+                      <span class="choice-body">
+                        <strong>Entrega no meu endereço</strong>
+                        <small>Receba os doces fresquinhos em casa</small>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="choice-card"
+                      [class.selected]="deliveryMode() === 'retirada'"
+                      role="radio"
+                      [attr.aria-checked]="deliveryMode() === 'retirada'"
+                      (click)="selectDeliveryMode('retirada')"
+                    >
+                      <span class="choice-radio" aria-hidden="true"></span>
+                      <span class="choice-body">
+                        <strong>Retirar na loja</strong>
+                        <small>{{ storeAddress }}</small>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                @if (deliveryMode() === 'entrega') {
+                  <div class="form-group-block">
+                    <h2>Endereço de entrega</h2>
+
+                    @if (savedAddresses().length > 0) {
+                      <div class="saved-addresses" role="radiogroup" aria-label="Endereços salvos">
+                        @for (addr of savedAddresses(); track addr.id) {
+                          <div
+                            class="choice-card saved-addr-card"
+                            [class.selected]="selectedAddressId() === addr.id"
+                            role="radio"
+                            tabindex="0"
+                            [attr.aria-checked]="selectedAddressId() === addr.id"
+                            (click)="selectSavedAddress(addr.id)"
+                            (keydown.enter)="selectSavedAddress(addr.id)"
+                            (keydown.space)="selectSavedAddress(addr.id); $event.preventDefault()"
+                          >
+                            <span class="choice-radio" aria-hidden="true"></span>
+                            <span class="choice-body">
+                              <strong>{{ addr.street }}, {{ addr.number }}</strong>
+                              <small>
+                                {{ addr.neighborhood }} — {{ addr.city }} · CEP {{ addr.zipCode }}
+                                @if (addr.complement) {
+                                  · {{ addr.complement }}
+                                }
+                              </small>
+                            </span>
+                            <button
+                              type="button"
+                              class="addr-remove"
+                              aria-label="Remover endereço salvo"
+                              (click)="removeSavedAddress(addr.id, $event)"
+                            >
+                              Remover
+                            </button>
+                          </div>
+                        }
+
+                        <button
+                          type="button"
+                          class="choice-card new-addr-card"
+                          [class.selected]="selectedAddressId() === 'new'"
+                          role="radio"
+                          [attr.aria-checked]="selectedAddressId() === 'new'"
+                          (click)="selectSavedAddress('new')"
+                        >
+                          <span class="choice-radio" aria-hidden="true"></span>
+                          <span class="choice-body">
+                            <strong>+ Usar outro endereço</strong>
+                            <small>Cadastrar um novo endereço de entrega</small>
+                          </span>
+                        </button>
+                      </div>
+                    }
+
+                    @if (showingAddressForm()) {
+                      <div class="form-grid">
+                        <label class="field">
+                          <span>CEP *</span>
+                          <input
+                            type="text"
+                            name="zipCode"
+                            required
+                            inputmode="numeric"
+                            autocomplete="postal-code"
+                            placeholder="00000-000"
+                            [ngModel]="zipCode()"
+                            (ngModelChange)="onZipChange($event)"
+                          />
+                        </label>
+
+                        <label class="field">
+                          <span>Cidade *</span>
+                          <input
+                            type="text"
+                            name="city"
+                            required
+                            autocomplete="address-level2"
+                            placeholder="Ex: São Paulo"
+                            [ngModel]="city()"
+                            (ngModelChange)="city.set($event)"
+                          />
+                        </label>
+
+                        <label class="field span-2">
+                          <span>Rua / Avenida *</span>
+                          <input
+                            type="text"
+                            name="street"
+                            required
+                            autocomplete="street-address"
+                            placeholder="Ex: Rua das Flores"
+                            [ngModel]="street()"
+                            (ngModelChange)="street.set($event)"
+                          />
+                        </label>
+
+                        <label class="field">
+                          <span>Número *</span>
+                          <input
+                            type="text"
+                            name="number"
+                            required
+                            placeholder="Ex: 123"
+                            [ngModel]="number()"
+                            (ngModelChange)="number.set($event)"
+                          />
+                        </label>
+
+                        <label class="field">
+                          <span>Complemento</span>
+                          <input
+                            type="text"
+                            name="complement"
+                            placeholder="Apto, bloco (opcional)"
+                            [ngModel]="complement()"
+                            (ngModelChange)="complement.set($event)"
+                          />
+                        </label>
+
+                        <label class="field span-2">
+                          <span>Bairro *</span>
+                          <input
+                            type="text"
+                            name="neighborhood"
+                            required
+                            placeholder="Ex: Centro"
+                            [ngModel]="neighborhood()"
+                            (ngModelChange)="neighborhood.set($event)"
+                          />
+                        </label>
+
+                        <label class="field span-2">
+                          <span>Ponto de referência</span>
+                          <input
+                            type="text"
+                            name="reference"
+                            placeholder="Opcional — ex: próximo à praça"
+                            [ngModel]="reference()"
+                            (ngModelChange)="reference.set($event)"
+                          />
+                        </label>
+                      </div>
+                    }
+                  </div>
+                } @else {
+                  <div class="pickup-box">
+                    <strong>Endereço da doceria</strong>
+                    <p>{{ storeAddress }} · Terça a sábado, das 10h às 19h.</p>
+                    <label class="field">
+                      <span>Observação para retirada (opcional)</span>
+                      <input
+                        type="text"
+                        name="pickupNote"
+                        placeholder="Ex: vou retirar por volta das 15h"
+                        [ngModel]="reference()"
+                        (ngModelChange)="reference.set($event)"
+                      />
+                    </label>
+                  </div>
+                }
+
+                <div class="step-actions">
+                  <a class="btn btn-outline" routerLink="/" fragment="cardapio">
+                    Voltar ao cardápio
+                  </a>
+                  <button type="submit" class="btn btn-primary">
+                    Ir para forma de pagamento
+                  </button>
+                </div>
+              </form>
+            } @else if (step() === 'payment') {
+              <div class="details-recap">
+                <div>
+                  <span class="recap-label">Dados do pedido</span>
+                  <p>
+                    <strong>{{ name() }}</strong> · {{ phone() }} · {{ email() }}
+                  </p>
+                  <p class="recap-address">{{ addressPreview() }}</p>
+                </div>
+                <button type="button" class="recap-edit" (click)="backToDetails()">Editar</button>
+              </div>
+
+              <div class="form-group-block">
+                <h2>Escolha como deseja pagar</h2>
+                <div class="option-grid" role="radiogroup" aria-label="Forma de pagamento">
+                  @for (opt of paymentOptions; track opt.id) {
+                    <button
+                      type="button"
+                      class="choice-card payment-card"
+                      [class.selected]="paymentMethod() === opt.id"
+                      role="radio"
+                      [attr.aria-checked]="paymentMethod() === opt.id"
+                      (click)="paymentMethod.set(opt.id); error.set('')"
+                    >
+                      <span class="choice-radio" aria-hidden="true"></span>
+                      <span class="payment-icon" aria-hidden="true">
+                        @if (opt.id === 'pix') {
+                          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+                            <path
+                              d="m12 3 9 9-9 9-9-9 9-9Z"
+                              stroke="currentColor"
+                              stroke-width="1.8"
+                              stroke-linejoin="round"
+                            />
+                            <path
+                              d="m8.5 12 2.2 2.2c.7.7 1.9.7 2.6 0L15.5 12"
+                              stroke="currentColor"
+                              stroke-width="1.8"
+                              stroke-linecap="round"
+                            />
+                          </svg>
+                        } @else if (opt.id === 'credito' || opt.id === 'debito') {
+                          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+                            <rect
+                              x="3"
+                              y="5"
+                              width="18"
+                              height="14"
+                              rx="2.5"
+                              stroke="currentColor"
+                              stroke-width="1.8"
+                            />
+                            <path d="M3 10h18" stroke="currentColor" stroke-width="1.8" />
+                            <path
+                              d="M7 15h4"
+                              stroke="currentColor"
+                              stroke-width="1.8"
+                              stroke-linecap="round"
+                            />
+                          </svg>
+                        } @else {
+                          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+                            <rect
+                              x="3"
+                              y="6"
+                              width="18"
+                              height="12"
+                              rx="2"
+                              stroke="currentColor"
+                              stroke-width="1.8"
+                            />
+                            <circle cx="12" cy="12" r="2.6" stroke="currentColor" stroke-width="1.8" />
+                            <path
+                              d="M7 12h.01M17 12h.01"
+                              stroke="currentColor"
+                              stroke-width="2"
+                              stroke-linecap="round"
+                            />
+                          </svg>
+                        }
+                      </span>
+                      <span class="choice-body">
+                        <strong>{{ opt.title }}</strong>
+                        <small>{{ opt.description }}</small>
+                      </span>
+                    </button>
+                  }
+                </div>
+
+                @if (paymentMethod() === 'dinheiro') {
+                  <label class="field change-field">
+                    <span>Precisa de troco para quanto? (opcional)</span>
+                    <input
+                      type="text"
+                      name="changeFor"
+                      inputmode="decimal"
+                      placeholder="Ex: 100,00"
+                      [ngModel]="changeFor()"
+                      (ngModelChange)="changeFor.set($event)"
+                    />
+                  </label>
+                }
+              </div>
+
+              <div class="whatsapp-card">
+                <div class="whatsapp-copy">
+                  <h3>Prefere combinar pelo WhatsApp?</h3>
+                  <p>
+                    Envie os detalhes do pedido direto para o nosso WhatsApp para tirar dúvidas,
+                    enviar o comprovante do Pix ou combinar a entrega.
+                  </p>
+                </div>
+                <a
+                  class="btn btn-whatsapp"
+                  [href]="whatsappUrl()"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+                    <path
+                      d="M20.5 11.7a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.5-4.7A8.5 8.5 0 1 1 20.5 11.7Z"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M9.4 8.7c-.2-.4-.4-.4-.6-.4h-.5c-.2 0-.5.1-.7.3-.2.3-.9.9-.9 2.1s.9 2.4 1 2.6c.2.2 1.8 2.8 4.4 3.8 2.2.8 2.6.7 3 .6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2-.1-.1-.2-.2-.5-.3l-1.5-.7c-.2-.1-.4-.1-.6.1l-.7.8c-.1.1-.3.2-.5.1-.3-.1-1.1-.4-2.1-1.3-.8-.7-1.3-1.5-1.5-1.8-.1-.2 0-.4.1-.5l.4-.5c.1-.1.2-.3.2-.4 0-.2 0-.3-.1-.4l-.6-1.5Z"
+                      fill="currentColor"
+                    />
+                  </svg>
+                  Entrar em contato no WhatsApp
+                </a>
+              </div>
+
+              <div class="step-actions">
+                <button type="button" class="btn btn-outline" (click)="backToDetails()">
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  [disabled]="cart.checkingOut()"
+                  (click)="confirmOrder()"
+                >
+                  {{ cart.checkingOut() ? 'Confirmando...' : 'Confirmar pedido' }}
+                </button>
+              </div>
+            }
+          </div>
+
+          <aside class="checkout-summary contact-card" aria-label="Resumo do pedido">
+            <div class="summary-header">
+              <h2>Resumo do pedido</h2>
+              <button type="button" class="summary-edit-link" (click)="cart.openDrawer()">
+                Editar sacola
+              </button>
+            </div>
+
+            <ul class="summary-items">
+              @for (item of cart.items(); track item.product.id) {
+                <li class="summary-item">
+                  <img [src]="item.product.image" [alt]="item.product.alt" />
+                  <div class="summary-item-info">
+                    <strong>{{ item.product.title }}</strong>
+                    <span>{{ item.quantity }}× {{ cart.formatPrice(item.product.price) }}</span>
+                  </div>
+                  <strong class="summary-item-total">
+                    {{ cart.formatPrice(item.product.price * item.quantity) }}
+                  </strong>
+                </li>
+              }
+            </ul>
+
+            <div class="checkout-coupon">
+              <div class="coupon-inline">
+                <input
+                  type="text"
+                  name="checkoutCoupon"
+                  placeholder="Cupom (ex: MIAU10)"
+                  [ngModel]="couponInput()"
+                  (ngModelChange)="couponInput.set($event)"
+                />
+                <button
+                  type="button"
+                  class="btn btn-outline pix-copy-btn"
+                  (click)="applyCouponInCheckout()"
+                >
+                  Aplicar
+                </button>
+              </div>
+              @if (cart.couponError()) {
+                <p class="form-error" role="alert">{{ cart.couponError() }}</p>
+              }
+              @if (cart.appliedCoupon(); as applied) {
+                <div class="coupon-ok">
+                  <span><strong>{{ applied.code }}</strong> aplicado</span>
+                  <button type="button" class="summary-edit-link" (click)="cart.removeCoupon()">
+                    Remover
+                  </button>
+                </div>
+              }
+              @if (cart.activePersonalCoupons().length > 0 && !cart.appliedCoupon()) {
+                <div class="personal-chips">
+                  @for (c of cart.activePersonalCoupons(); track c.code) {
+                    <button
+                      type="button"
+                      class="reward-chip"
+                      (click)="quickApplyCoupon(c.code)"
+                    >
+                      Usar {{ c.code }} (20% OFF)
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+
+            <div class="summary-totals">
+              <div class="summary-row">
+                <span>Subtotal</span>
+                <span>{{ cart.formatPrice(cart.subtotal()) }}</span>
+              </div>
+              @if (cart.discount() > 0) {
+                <div class="summary-row discount-row">
+                  <span>Desconto ({{ cart.appliedCoupon()?.code }})</span>
+                  <span>− {{ cart.formatPrice(cart.discount()) }}</span>
+                </div>
+              }
+              <div class="summary-row total-row">
+                <span>Total</span>
+                <strong>{{ cart.formatPrice(cart.total()) }}</strong>
+              </div>
+            </div>
+
+            <p class="charity-summary">
+              15% para resgate felino: <strong>{{ cart.formatPrice(cart.donatedAmount()) }}</strong>
+            </p>
+          </aside>
+        </div>
+      }
+    }
+  </div>
+</section>

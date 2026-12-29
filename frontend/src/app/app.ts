@@ -39,6 +39,7 @@ export class App implements OnInit {
 
   protected logout(): void {
     this.auth.logout();
+    this.cart.clearPersonalCoupons();
     this.closeMenu();
   }
 }

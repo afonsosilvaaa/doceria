@@ -88,18 +88,6 @@
   color: var(--ink);
 }
 
-.charity-note {
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius-sm);
-  background-color: var(--bg-soft);
-  color: var(--ink);
-  font-size: 0.9rem;
-}
-
-.sync-note {
-  font-size: 0.82rem;
-}
-
 .bag-list {
   list-style: none;
   margin: 0;
@@ -257,28 +245,6 @@
   gap: 0.55rem;
 }
 
-.summary-row {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.92rem;
-  color: var(--ink-muted);
-}
-
-.discount-row {
-  color: #24572a;
-  font-weight: 500;
-}
-
-.total-row {
-  padding-top: 0.45rem;
-  border-top: 1px solid var(--border);
-  font-size: 1.08rem;
-  color: var(--ink);
-}
-
-.charity-summary {
-  font-size: 0.83rem;
-  color: var(--accent);
-  text-align: center;
+.bag-footer .charity-summary {
   margin-top: 0.2rem;
 }

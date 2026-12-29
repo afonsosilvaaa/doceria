@@ -4,6 +4,7 @@ export interface UserProfile {
   id?: string;
   name: string;
   email: string;
+  phone?: string;
 }
 
 interface StoredUser extends UserProfile {
@@ -72,6 +73,15 @@ export class AuthService {
     } catch {
       return this.loginLocally(cleanEmail, password);
     }
+  }
+
+  getToken(): string | null {
+    return this.safeGet(TOKEN_KEY);
+  }
+
+  getAuthHeaders(): Record<string, string> {
+    const token = this.getToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
   }
 
   logout(): void {

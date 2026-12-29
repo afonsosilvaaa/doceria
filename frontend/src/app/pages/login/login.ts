@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
+import { CartService } from '../../services/cart.service';
 
 @Component({
   imports: [FormsModule, RouterLink],
@@ -10,6 +11,7 @@ import { AuthService } from '../../services/auth.service';
 })
 export class Login {
   private readonly auth = inject(AuthService);
+  private readonly cart = inject(CartService);
   private readonly router = inject(Router);
 
   protected readonly email = signal('');
@@ -26,6 +28,7 @@ export class Login {
         this.error.set(result.message ?? 'Não foi possível entrar.');
         return;
       }
+      void this.cart.refreshPersonalCoupons();
       void this.router.navigateByUrl('/');
     } finally {
       this.loading.set(false);

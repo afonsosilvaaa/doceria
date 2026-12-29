@@ -11,6 +11,7 @@
       <a routerLink="/" fragment="contato" (click)="closeMenu()">Contato</a>
 
       @if (auth.currentUser()) {
+        <a routerLink="/meus-pedidos" (click)="closeMenu()">Meus pedidos</a>
         <div class="auth-actions">
           <span class="user-greeting">Olá, {{ firstName() }}</span>
           <button type="button" class="btn btn-outline nav-cta" (click)="logout()">Sair</button>
@@ -89,6 +90,7 @@
     <div class="footer-links">
       <a routerLink="/" fragment="cardapio">Cardápio</a>
       <a routerLink="/" fragment="causa">Nossa causa</a>
+      <a routerLink="/meus-pedidos">Meus pedidos</a>
       <a routerLink="/entrar">Entrar</a>
     </div>
   </div>
