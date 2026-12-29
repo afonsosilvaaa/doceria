@@ -1,0 +1,99 @@
+.music-disc {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  padding: 0;
+  border: 2px solid rgba(255, 250, 245, 0.9);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #563a31 0%, #2c1d18 65%, #1d120f 100%);
+  box-shadow:
+    0 12px 28px rgba(44, 29, 24, 0.3),
+    inset 0 0 0 4px rgba(255, 250, 245, 0.08);
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.music-disc:hover {
+  transform: scale(1.06);
+  box-shadow: 0 16px 32px rgba(44, 29, 24, 0.36);
+}
+
+.disc-ring {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 240, 224, 0.4);
+}
+
+.disc-center {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  overflow: hidden;
+  border-radius: 50%;
+  background-color: #fff;
+  box-shadow: 0 0 0 2px rgba(255, 250, 245, 0.4);
+}
+
+.disc-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.spinning .disc-ring,
+.spinning .disc-center {
+  animation: disc-spin 7s linear infinite;
+}
+
+.muted .disc-ring,
+.muted .disc-center {
+  animation: disc-spin 7s linear infinite;
+  animation-play-state: paused;
+  opacity: 0.78;
+}
+
+.mute-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background-color: #fffdf9;
+  color: var(--accent);
+  border: 1.5px solid var(--border);
+  box-shadow: 0 4px 10px rgba(44, 29, 24, 0.16);
+}
+
+@keyframes disc-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 680px) {
+  .music-disc {
+    right: 1rem;
+    bottom: 1rem;
+    width: 58px;
+    height: 58px;
+  }
+
+  .disc-center {
+    width: 36px;
+    height: 36px;
+  }
+}

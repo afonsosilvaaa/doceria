@@ -1,0 +1,98 @@
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand brand-mark" routerLink="/" (click)="closeMenu()">
+      <img src="images/1000000510.png" alt="" class="brand-logo" />
+      <span>Candy <span class="brand-accent">Cat</span></span>
+    </a>
+
+    <nav id="main-nav" class="main-nav" [class.open]="menuOpen()" aria-label="Navegação principal">
+      <a routerLink="/" fragment="cardapio" (click)="closeMenu()">Cardápio</a>
+      <a routerLink="/" fragment="causa" (click)="closeMenu()">Nossa causa</a>
+      <a routerLink="/" fragment="contato" (click)="closeMenu()">Contato</a>
+
+      @if (auth.currentUser()) {
+        <div class="auth-actions">
+          <span class="user-greeting">Olá, {{ firstName() }}</span>
+          <button type="button" class="btn btn-outline nav-cta" (click)="logout()">Sair</button>
+        </div>
+      } @else {
+        <div class="auth-actions">
+          <a class="btn btn-outline nav-cta" routerLink="/entrar" (click)="closeMenu()">Entrar</a>
+          <a class="btn btn-primary nav-cta" routerLink="/cadastro" (click)="closeMenu()">
+            Cadastrar
+          </a>
+        </div>
+      }
+    </nav>
+
+    <div class="header-tools">
+      <button
+        type="button"
+        class="bag-trigger"
+        [attr.aria-label]="'Abrir sacola de compras com ' + cart.itemCount() + ' itens'"
+        (click)="cart.toggleDrawer()"
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+          <path
+            d="M6 8H18L19 20H5L6 8Z"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M9 8V6C9 4.34 10.34 3 12 3C13.66 3 15 4.34 15 6V8"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span class="bag-trigger-text">
+          @if (cart.itemCount() > 0) {
+            {{ cart.formatPrice(cart.total()) }}
+          } @else {
+            Sacola
+          }
+        </span>
+        <span class="bag-badge" [class.has-items]="cart.itemCount() > 0">
+          {{ cart.itemCount() }}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        class="menu-toggle"
+        [attr.aria-expanded]="menuOpen()"
+        aria-controls="main-nav"
+        aria-label="Abrir ou fechar menu"
+        (click)="toggleMenu()"
+      >
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <router-outlet />
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <a class="footer-brand brand-mark" routerLink="/">
+      <img src="images/1000000510.png" alt="" class="footer-logo" />
+      <span>Candy <span class="brand-accent">Cat</span></span>
+    </a>
+    <p class="footer-copy">
+      © {{ currentYear }} Candy Cat · 15% das vendas destinadas a resgate de gatos.
+    </p>
+    <div class="footer-links">
+      <a routerLink="/" fragment="cardapio">Cardápio</a>
+      <a routerLink="/" fragment="causa">Nossa causa</a>
+      <a routerLink="/entrar">Entrar</a>
+    </div>
+  </div>
+</footer>
+
+<app-bag-drawer />
+<app-music-button />

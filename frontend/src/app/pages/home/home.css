@@ -1,0 +1,253 @@
+.hero {
+  padding: clamp(3rem, 7vw, 5.5rem) 0;
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  align-items: center;
+  gap: clamp(2rem, 5vw, 4rem);
+}
+
+.hero-copy h1 {
+  font-size: clamp(2.3rem, 4.7vw, 3.65rem);
+  margin-bottom: 1.25rem;
+}
+
+.hero-lead {
+  font-size: 1.08rem;
+  max-width: 46ch;
+  margin-bottom: 2rem;
+}
+
+.hero-lead strong,
+.about-copy strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+}
+
+.hero-media {
+  margin: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 60px rgba(44, 29, 24, 0.12);
+}
+
+.hero-media img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
+
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.75rem;
+}
+
+.sweet-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+
+.sweet-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 18px 36px rgba(44, 29, 24, 0.08);
+}
+
+.card-media {
+  overflow: hidden;
+}
+
+.card-media img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  transition: transform 0.4s ease;
+}
+
+.sweet-card:hover .card-media img {
+  transform: scale(1.03);
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 0.6rem;
+  padding: 1.4rem;
+}
+
+.card-title-row {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.card-body h3 {
+  font-size: 1.38rem;
+}
+
+.card-unit {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+.card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: auto;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+.price-block {
+  display: grid;
+  line-height: 1.25;
+}
+
+.card-price {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.price-donation {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.add-btn {
+  padding: 0.5rem 1rem;
+  font-size: 0.86rem;
+}
+
+.about-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: clamp(2.5rem, 6vw, 4.5rem);
+  align-items: start;
+}
+
+.about-copy p + p {
+  margin-top: 1rem;
+}
+
+.cause-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1.75rem;
+  padding: 1rem 1.35rem;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.stat-number {
+  font-family: var(--font-display);
+  font-size: 2.15rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.stat-label {
+  max-width: 24ch;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  color: var(--ink-muted);
+}
+
+.pillars {
+  margin: 0;
+  display: grid;
+  gap: 1.5rem;
+}
+
+.pillar-item {
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid rgba(44, 29, 24, 0.12);
+}
+
+.pillar-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.pillar-item dt {
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 500;
+  color: var(--ink);
+  margin-bottom: 0.3rem;
+}
+
+.pillar-item dd {
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+.location-section {
+  padding: 2.75rem 0;
+}
+
+.location-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.5rem;
+  text-align: center;
+}
+
+.location-item {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.location-item strong {
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.location-item span,
+.location-item a {
+  color: var(--ink-muted);
+  font-size: 0.95rem;
+}
+
+.location-item a:hover {
+  color: var(--ink);
+}
+
+@media (max-width: 900px) {
+  .hero-grid,
+  .about-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cards-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .cards-grid,
+  .location-strip {
+    grid-template-columns: 1fr;
+  }
+}

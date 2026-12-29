@@ -1,0 +1,56 @@
+<section class="auth-section">
+  <div class="container">
+    <div class="auth-card">
+      <div class="auth-header">
+        <img src="images/1000000510.png" alt="Logo Candy Cat" class="auth-logo" />
+        <h1>Entrar na Candy Cat</h1>
+        <p>Acesse sua conta para acompanhar encomendas e doações.</p>
+      </div>
+
+      <form class="contact-form" (ngSubmit)="onSubmit()">
+        @if (error()) {
+          <p class="form-error" role="alert">{{ error() }}</p>
+        }
+
+        <label class="field">
+          <span>E-mail</span>
+          <input
+            type="email"
+            name="email"
+            required
+            autocomplete="email"
+            placeholder="voce@email.com"
+            [ngModel]="email()"
+            (ngModelChange)="email.set($event)"
+          />
+        </label>
+
+        <label class="field">
+          <span>Senha</span>
+          <input
+            type="password"
+            name="password"
+            required
+            autocomplete="current-password"
+            placeholder="Sua senha"
+            [ngModel]="password()"
+            (ngModelChange)="password.set($event)"
+          />
+        </label>
+
+        <button type="submit" class="btn btn-primary submit-btn" [disabled]="loading()">
+          {{ loading() ? 'Entrando...' : 'Entrar' }}
+        </button>
+      </form>
+
+      <p class="auth-switch">
+        Ainda não tem conta? <a routerLink="/cadastro">Cadastre-se</a>
+      </p>
+
+      <p class="demo-note">
+        Conectado à API local (<code>backend/</code>) quando estiver rodando, com fallback local no
+        navegador.
+      </p>
+    </div>
+  </div>
+</section>

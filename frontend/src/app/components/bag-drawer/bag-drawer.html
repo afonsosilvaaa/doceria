@@ -1,0 +1,201 @@
+@if (cart.drawerOpen()) {
+  <div class="bag-backdrop" (click)="cart.closeDrawer()" aria-hidden="true"></div>
+
+  <aside class="bag-drawer" role="dialog" aria-modal="true" aria-label="Sacola de compras">
+    <div class="bag-header">
+      <div>
+        <h2>Sua sacola</h2>
+        <span class="bag-subtitle">
+          {{ cart.itemCount() }} {{ cart.itemCount() === 1 ? 'item' : 'itens' }}
+        </span>
+      </div>
+      <button
+        type="button"
+        class="bag-close"
+        aria-label="Fechar sacola"
+        (click)="cart.closeDrawer()"
+      >
+        ×
+      </button>
+    </div>
+
+    <div class="bag-content">
+      @if (cart.lastOrder(); as order) {
+        <div class="bag-success" role="status">
+          <div class="success-icon" aria-hidden="true">✓</div>
+          <h3>Pedido confirmado!</h3>
+          <p class="order-code">Código: <strong>{{ order.id }}</strong></p>
+          <p>
+            Total pago: <strong>{{ cart.formatPrice(order.total) }}</strong>
+            @if (order.couponCode) {
+              <span> (cupom {{ order.couponCode }})</span>
+            }
+          </p>
+          <p class="charity-note">
+            <strong>{{ cart.formatPrice(order.donatedAmount) }}</strong> deste pedido será destinado
+            a abrigos e resgate de gatos.
+          </p>
+          <p class="sync-note">
+            @if (order.syncedWithBackend) {
+              Pedido registrado na API da Candy Cat.
+            } @else {
+              Pedido salvo em modo demonstração (backend desconectado).
+            }
+          </p>
+          <button
+            type="button"
+            class="btn btn-primary submit-btn"
+            (click)="cart.dismissOrderSummary(); cart.closeDrawer()"
+          >
+            Continuar navegando
+          </button>
+        </div>
+      } @else if (cart.items().length === 0) {
+        <div class="bag-empty">
+          <svg viewBox="0 0 24 24" width="44" height="44" fill="none" aria-hidden="true">
+            <path
+              d="M6 8H18L19 20H5L6 8Z"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M9 8V6C9 4.34 10.34 3 12 3C13.66 3 15 4.34 15 6V8"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+          <h3>Sua sacola está vazia</h3>
+          <p>Adicione seus doces favoritos de gatinho para começar o pedido.</p>
+          <a
+            class="btn btn-primary"
+            routerLink="/"
+            fragment="cardapio"
+            (click)="cart.closeDrawer()"
+          >
+            Ver cardápio
+          </a>
+        </div>
+      } @else {
+        <ul class="bag-list">
+          @for (item of cart.items(); track item.product.id) {
+            <li class="bag-item">
+              <img [src]="item.product.image" [alt]="item.product.alt" class="bag-item-img" />
+              <div class="bag-item-info">
+                <div class="bag-item-top">
+                  <h3>{{ item.product.title }}</h3>
+                  <button
+                    type="button"
+                    class="bag-remove"
+                    [attr.aria-label]="'Remover ' + item.product.title"
+                    (click)="cart.removeItem(item.product.id)"
+                  >
+                    Remover
+                  </button>
+                </div>
+                <span class="bag-item-unit">{{ item.product.unit }}</span>
+                <div class="bag-item-bottom">
+                  <div class="qty-control" aria-label="Quantidade">
+                    <button
+                      type="button"
+                      aria-label="Diminuir quantidade"
+                      (click)="cart.decrement(item.product.id)"
+                    >
+                      −
+                    </button>
+                    <span>{{ item.quantity }}</span>
+                    <button
+                      type="button"
+                      aria-label="Aumentar quantidade"
+                      (click)="cart.increment(item.product.id)"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <strong class="bag-line-total">
+                    {{ cart.formatPrice(item.product.price * item.quantity) }}
+                  </strong>
+                </div>
+              </div>
+            </li>
+          }
+        </ul>
+
+        <div class="coupon-box">
+          <label class="coupon-label" for="coupon-code">Cupom de desconto</label>
+          <form class="coupon-form" (ngSubmit)="applyCoupon()">
+            <input
+              id="coupon-code"
+              type="text"
+              name="coupon"
+              placeholder="Ex: MIAU10"
+              [ngModel]="couponInput()"
+              (ngModelChange)="couponInput.set($event)"
+            />
+            <button type="submit" class="btn btn-outline coupon-btn">Aplicar</button>
+          </form>
+
+          @if (cart.couponError()) {
+            <p class="form-error coupon-feedback" role="alert">{{ cart.couponError() }}</p>
+          }
+
+          @if (cart.appliedCoupon(); as applied) {
+            <div class="coupon-applied">
+              <span>
+                <strong>{{ applied.code }}</strong> · {{ applied.description }}
+              </span>
+              <button type="button" (click)="cart.removeCoupon()">Remover</button>
+            </div>
+          }
+
+          <div class="coupon-hints">
+            <span class="hints-title">Cupons disponíveis:</span>
+            <div class="hints-list">
+              @for (coupon of cart.availableCoupons(); track coupon.code) {
+                <button
+                  type="button"
+                  class="coupon-chip"
+                  [title]="coupon.description"
+                  (click)="quickApply(coupon.code)"
+                >
+                  {{ coupon.code }}
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+
+    @if (cart.items().length > 0 && !cart.lastOrder()) {
+      <div class="bag-footer">
+        <div class="summary-row">
+          <span>Subtotal</span>
+          <span>{{ cart.formatPrice(cart.subtotal()) }}</span>
+        </div>
+        @if (cart.discount() > 0) {
+          <div class="summary-row discount-row">
+            <span>Desconto ({{ cart.appliedCoupon()?.code }})</span>
+            <span>− {{ cart.formatPrice(cart.discount()) }}</span>
+          </div>
+        }
+        <div class="summary-row total-row">
+          <span>Total</span>
+          <strong>{{ cart.formatPrice(cart.total()) }}</strong>
+        </div>
+        <p class="charity-summary">
+          15% para resgate felino: <strong>{{ cart.formatPrice(cart.donatedAmount()) }}</strong>
+        </p>
+        <button
+          type="button"
+          class="btn btn-primary submit-btn"
+          [disabled]="cart.checkingOut()"
+          (click)="cart.checkout()"
+        >
+          {{ cart.checkingOut() ? 'Finalizando...' : 'Finalizar pedido' }}
+        </button>
+      </div>
+    }
+  </aside>
+}

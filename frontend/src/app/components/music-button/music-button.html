@@ -1,0 +1,29 @@
+<button
+  type="button"
+  class="music-disc"
+  [class.spinning]="music.isPlaying()"
+  [class.muted]="music.isMuted() || !music.isPlaying()"
+  [attr.aria-label]="music.isPlaying() ? 'Mutar música de gatinhos' : 'Tocar música de gatinhos'"
+  [attr.aria-pressed]="!music.isPlaying()"
+  [title]="music.isPlaying() ? 'Música tocando · clique para mutar' : 'Música mutada · clique para tocar'"
+  (click)="toggle()"
+>
+  <span class="disc-ring" aria-hidden="true"></span>
+  <span class="disc-center" aria-hidden="true">
+    <img src="images/1000000510.png" alt="" class="disc-logo" />
+  </span>
+
+  @if (!music.isPlaying()) {
+    <span class="mute-badge" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="12" height="12" fill="none">
+        <path
+          d="M3 6H5.5L9 3V13L5.5 10H3V6Z"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linejoin="round"
+        />
+        <path d="M11.5 6L14.5 10M14.5 6L11.5 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
+    </span>
+  }
+</button>

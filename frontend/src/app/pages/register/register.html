@@ -1,0 +1,84 @@
+<section class="auth-section">
+  <div class="container">
+    <div class="auth-card">
+      <div class="auth-header">
+        <img src="images/1000000510.png" alt="Logo Candy Cat" class="auth-logo" />
+        <h1>Criar sua conta</h1>
+        <p>Faça parte da Candy Cat e ajude gatinhos a cada doce.</p>
+      </div>
+
+      <form class="contact-form" (ngSubmit)="onSubmit()">
+        @if (error()) {
+          <p class="form-error" role="alert">{{ error() }}</p>
+        }
+
+        <label class="field">
+          <span>Nome completo</span>
+          <input
+            type="text"
+            name="name"
+            required
+            autocomplete="name"
+            placeholder="Seu nome"
+            [ngModel]="name()"
+            (ngModelChange)="name.set($event)"
+          />
+        </label>
+
+        <label class="field">
+          <span>E-mail</span>
+          <input
+            type="email"
+            name="email"
+            required
+            autocomplete="email"
+            placeholder="voce@email.com"
+            [ngModel]="email()"
+            (ngModelChange)="email.set($event)"
+          />
+        </label>
+
+        <label class="field">
+          <span>Senha</span>
+          <input
+            type="password"
+            name="password"
+            required
+            minlength="6"
+            autocomplete="new-password"
+            placeholder="Mínimo de 6 caracteres"
+            [ngModel]="password()"
+            (ngModelChange)="password.set($event)"
+          />
+        </label>
+
+        <label class="field">
+          <span>Confirmar senha</span>
+          <input
+            type="password"
+            name="confirmPassword"
+            required
+            minlength="6"
+            autocomplete="new-password"
+            placeholder="Repita sua senha"
+            [ngModel]="confirmPassword()"
+            (ngModelChange)="confirmPassword.set($event)"
+          />
+        </label>
+
+        <button type="submit" class="btn btn-primary submit-btn" [disabled]="loading()">
+          {{ loading() ? 'Criando conta...' : 'Criar conta' }}
+        </button>
+      </form>
+
+      <p class="auth-switch">
+        Já tem uma conta? <a routerLink="/entrar">Entrar</a>
+      </p>
+
+      <p class="demo-note">
+        Conectado à API local (<code>backend/</code>) quando estiver rodando, com fallback local no
+        navegador.
+      </p>
+    </div>
+  </div>
+</section>

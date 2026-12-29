@@ -1,0 +1,138 @@
+<section id="inicio" class="hero">
+  <div class="container hero-grid">
+    <div class="hero-copy">
+      <span class="section-eyebrow">Doceria de gatos · 15% para caridade</span>
+      <h1>Doces fofos feitos à mão, e cada mordida ajuda um gatinho.</h1>
+      <p class="hero-lead">
+        Na Candy Cat, preparamos bolos, brigadeiros e biscoitos temáticos todos os dias — e
+        destinamos <strong>15% do valor de cada venda</strong> para abrigos e resgate de gatos.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#cardapio">Pedir agora</a>
+        <a class="btn btn-outline" href="#causa">Conhecer a causa</a>
+      </div>
+    </div>
+
+    <figure class="hero-media">
+      <img
+        src="images/hero.jpg"
+        alt="Mesa com macarons de patinha de gato, brigadeiros de chocolate, biscoitos de gatinho, fatia de bolo de framboesa e cappuccino com arte de gato"
+      />
+    </figure>
+  </div>
+</section>
+
+<section id="cardapio" class="section">
+  <div class="container">
+    <div class="section-header">
+      <span class="section-eyebrow">Nosso cardápio</span>
+      <h2>Mimos da vitrine</h2>
+      <p>
+        Adicione seus favoritos na sacola e use um cupom antes de finalizar — 15% do valor ajuda
+        gatinhos resgatados.
+      </p>
+    </div>
+
+    <div class="cards-grid">
+      @for (item of cart.products(); track item.id) {
+        <article class="sweet-card">
+          <div class="card-media">
+            <img [src]="item.image" [alt]="item.alt" loading="lazy" />
+          </div>
+          <div class="card-body">
+            <div class="card-title-row">
+              <h3>{{ item.title }}</h3>
+              <span class="card-unit">{{ item.unit }}</span>
+            </div>
+            <p>{{ item.description }}</p>
+
+            <div class="card-footer">
+              <div class="price-block">
+                <strong class="card-price">{{ cart.formatPrice(item.price) }}</strong>
+                <span class="price-donation">15% para resgate</span>
+              </div>
+
+              @if (cart.getQuantity(item.id) > 0) {
+                <div class="qty-control" [attr.aria-label]="'Quantidade de ' + item.title">
+                  <button
+                    type="button"
+                    aria-label="Diminuir quantidade"
+                    (click)="cart.decrement(item.id)"
+                  >
+                    −
+                  </button>
+                  <span>{{ cart.getQuantity(item.id) }}</span>
+                  <button
+                    type="button"
+                    aria-label="Aumentar quantidade"
+                    (click)="cart.increment(item.id)"
+                  >
+                    +
+                  </button>
+                </div>
+              } @else {
+                <button
+                  type="button"
+                  class="btn btn-primary add-btn"
+                  (click)="cart.addItem(item)"
+                >
+                  + Adicionar
+                </button>
+              }
+            </div>
+          </div>
+        </article>
+      }
+    </div>
+  </div>
+</section>
+
+<section id="causa" class="section section-alt">
+  <div class="container about-grid">
+    <div class="about-copy">
+      <span class="section-eyebrow">Nossa causa</span>
+      <h2>Amor por confeitaria e cuidado com os gatos que precisam de um lar.</h2>
+      <p>
+        A Candy Cat nasceu com um propósito simples: unir o prazer de um doce bem feito à
+        solidariedade. Todo mês, <strong>15% do faturamento bruto</strong> é revertido para ONGs e
+        protetores que resgatam, alimentam e tratam gatos abandonados.
+      </p>
+      <p>
+        Assim, quando você encomenda um bolo de aniversário ou uma caixinha de brigadeiros, também
+        ajuda a encher potinhos e garantir cuidados veterinários.
+      </p>
+      <div class="cause-stat" aria-label="15 por cento das vendas vão para caridade felina">
+        <span class="stat-number">15%</span>
+        <span class="stat-label">de cada venda vai direto para resgate e cuidado felino</span>
+      </div>
+    </div>
+
+    <dl class="pillars">
+      @for (pillar of causePillars; track pillar.title) {
+        <div class="pillar-item">
+          <dt>{{ pillar.title }}</dt>
+          <dd>{{ pillar.description }}</dd>
+        </div>
+      }
+    </dl>
+  </div>
+</section>
+
+<section id="contato" class="section location-section">
+  <div class="container location-strip">
+    <div class="location-item">
+      <strong>Endereço</strong>
+      <span>Rua dos Bigodes, 248 — Centro</span>
+    </div>
+    <div class="location-item">
+      <strong>Horário</strong>
+      <span>Terça a sábado, das 10h às 19h</span>
+    </div>
+    <div class="location-item">
+      <strong>WhatsApp</strong>
+      <a href="https://wa.me/5500000000000" target="_blank" rel="noopener noreferrer">
+        (11) 99999-0000
+      </a>
+    </div>
+  </div>
+</section>
