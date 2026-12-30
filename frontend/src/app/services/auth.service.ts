@@ -11,7 +11,7 @@ interface StoredUser extends UserProfile {
   passwordHash: string;
 }
 
-const API_BASE = 'https://SEU-SERVIDOR.onrender.com/api';
+const API_BASE = 'https://doceria-al2r.onrender.com/api';
 const USERS_KEY = 'candy_cat_users';
 const SESSION_KEY = 'candy_cat_session';
 const TOKEN_KEY = 'candy_cat_token';
