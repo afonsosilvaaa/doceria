@@ -21,7 +21,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   dinheiro: 'Dinheiro',
 };
 
-const API_BASE = 'http://localhost:3000/api';
+const API_BASE = 'https://SEU-SERVIDOR.onrender.com/api';
 const BAG_STORAGE_KEY = 'candy_cat_bag';
 const LOCAL_COUPONS_KEY = 'candy_cat_reward_coupons';
 const LOCAL_ORDERS_KEY = 'candy_cat_local_orders';

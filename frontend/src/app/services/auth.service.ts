@@ -11,7 +11,7 @@ interface StoredUser extends UserProfile {
   passwordHash: string;
 }
 
-const API_BASE = 'http://localhost:3000/api';
+const API_BASE = 'https://SEU-SERVIDOR.onrender.com/api';
 const USERS_KEY = 'candy_cat_users';
 const SESSION_KEY = 'candy_cat_session';
 const TOKEN_KEY = 'candy_cat_token';
