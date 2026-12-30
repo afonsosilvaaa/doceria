@@ -62,6 +62,9 @@
             <div class="confirm-block">
               <h3>{{ order.delivery?.mode === 'retirada' ? 'Retirada' : 'Entrega' }}</h3>
               <p>{{ formatOrderDelivery(order) }}</p>
+              @if (order.delivery?.mode === 'entrega') {
+                <p>Taxa de entrega: {{ cart.formatPrice(order.deliveryFee ?? 0) }}</p>
+              }
             </div>
             <div class="confirm-block">
               <h3>Pagamento</h3>
@@ -101,7 +104,42 @@
             </div>
           }
 
-          @if (order.payment?.method === 'pix') {
+          @if (
+            order.payment?.method === 'mercadopago' ||
+            order.payment?.method === 'pix_automatico' ||
+            order.payment?.method === 'credito' ||
+            order.payment?.method === 'debito'
+          ) {
+            <div class="pix-panel">
+              <div class="pix-details">
+                <div class="reward-row">
+                  <strong>Pagamento online — {{ cart.formatPrice(order.total) }}</strong>
+                  @if (order.payment?.status === 'pago') {
+                    <span class="status-pill paid">Pagamento confirmado</span>
+                  } @else {
+                    <span class="status-pill waiting">Aguardando pagamento</span>
+                  }
+                </div>
+                <p>
+                  O pagamento é processado pelo Mercado Pago. A confirmação acontece automaticamente
+                  após a validação do pagamento.
+                </p>
+                @if (order.payment?.checkoutUrl) {
+                  <div class="pix-actions">
+                    <a
+                      class="btn btn-primary"
+                      [href]="order.payment.checkoutUrl"
+                      rel="noopener noreferrer"
+                    >
+                      Ir para o Mercado Pago
+                    </a>
+                  </div>
+                }
+              </div>
+            </div>
+          }
+
+          @if (order.payment?.method === 'pix' && order.pix?.code) {
             <div class="pix-panel" [class.no-qr]="!pixQrSafeHtml()">
               @if (pixQrSafeHtml(); as qrHtml) {
                 <div class="pix-qr" [innerHTML]="qrHtml"></div>
@@ -112,26 +150,22 @@
                   @if (order.payment?.status === 'pago') {
                     <span class="status-pill paid">Pagamento confirmado</span>
                   } @else {
-                    <span class="status-pill waiting">Aguardando Pix</span>
+                    <span class="status-pill waiting">Aguardando pagamento</span>
                   }
                 </div>
                 <span class="pix-label">
-                  Chave Pix (e-mail): <strong>{{ order.pix?.key ?? pixKey }}</strong>
+                  Chave Pix (telefone): <strong>{{ order.pix?.key }}</strong>
                 </span>
-                @if (order.pix?.code; as brCode) {
-                  <span class="pix-label">Pix Copia e Cola:</span>
-                  <textarea class="pix-copy-area" rows="3" readonly [value]="brCode"></textarea>
-                }
+                <span class="pix-label">Pix Copia e Cola:</span>
+                <textarea class="pix-copy-area" rows="3" readonly [value]="order.pix.code"></textarea>
                 <div class="pix-actions">
-                  @if (order.pix?.code) {
-                    <button
-                      type="button"
-                      class="btn btn-primary pix-copy-btn"
-                      (click)="copyPixCode()"
-                    >
-                      {{ pixCodeCopied() ? 'Código copiado!' : 'Copiar Pix Copia e Cola' }}
-                    </button>
-                  }
+                  <button
+                    type="button"
+                    class="btn btn-primary pix-copy-btn"
+                    (click)="copyPixCode()"
+                  >
+                    {{ pixCodeCopied() ? 'Código copiado!' : 'Copiar Pix Copia e Cola' }}
+                  </button>
                   <button
                     type="button"
                     class="btn btn-outline pix-copy-btn"
@@ -139,17 +173,12 @@
                   >
                     {{ pixCopied() ? 'Chave copiada!' : 'Copiar chave' }}
                   </button>
-                  @if (order.payment?.status !== 'pago') {
-                    <button
-                      type="button"
-                      class="btn btn-outline pix-copy-btn"
-                      [disabled]="confirmingPix()"
-                      (click)="markPixPaid()"
-                    >
-                      {{ confirmingPix() ? 'Confirmando...' : 'Já fiz o Pix' }}
-                    </button>
-                  }
                 </div>
+                @if (order.payment?.status !== 'pago') {
+                  <p class="pix-note">
+                    O pagamento será confirmado pela loja após a conferência do Pix.
+                  </p>
+                }
               </div>
             </div>
           }
@@ -409,7 +438,7 @@
                             required
                             placeholder="Ex: Centro"
                             [ngModel]="neighborhood()"
-                            (ngModelChange)="neighborhood.set($event)"
+                            (ngModelChange)="onNeighborhoodChange($event)"
                           />
                         </label>
 
@@ -493,7 +522,12 @@
                               stroke-linecap="round"
                             />
                           </svg>
-                        } @else if (opt.id === 'credito' || opt.id === 'debito') {
+                        } @else if (
+                          opt.id === 'mercadopago' ||
+                          opt.id === 'pix_automatico' ||
+                          opt.id === 'credito' ||
+                          opt.id === 'debito'
+                        ) {
                           <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
                             <rect
                               x="3"
@@ -679,9 +713,15 @@
                   <span>− {{ cart.formatPrice(cart.discount()) }}</span>
                 </div>
               }
+              @if (deliveryMode() === 'entrega') {
+                <div class="summary-row">
+                  <span>Entrega</span>
+                  <span>{{ cart.formatPrice(deliveryFee()) }}</span>
+                </div>
+              }
               <div class="summary-row total-row">
                 <span>Total</span>
-                <strong>{{ cart.formatPrice(cart.total()) }}</strong>
+                <strong>{{ cart.formatPrice(orderTotal()) }}</strong>
               </div>
             </div>
 

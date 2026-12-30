@@ -3,6 +3,7 @@ import {
   CartItem,
   CheckoutPayload,
   Coupon,
+  DeliveryMode,
   OrderSummary,
   PaymentMethod,
   Product,
@@ -12,10 +13,11 @@ import { AuthService } from './auth.service';
 
 export const STORE_WHATSAPP_NUMBER = '5511999990000';
 export const STORE_ADDRESS = 'Rua dos Bigodes, 248 — Centro';
-export const PIX_KEY = 'pagamentos@candycat.com.br';
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
-  pix: 'Pix',
+  pix: 'Pix direto',
+  mercadopago: 'Cartão ou Pix automático (Mercado Pago)',
+  pix_automatico: 'Pix automático (Mercado Pago)',
   credito: 'Cartão de crédito',
   debito: 'Cartão de débito',
   dinheiro: 'Dinheiro',
@@ -26,35 +28,6 @@ const BAG_STORAGE_KEY = 'candy_cat_bag';
 const LOCAL_COUPONS_KEY = 'candy_cat_reward_coupons';
 const LOCAL_ORDERS_KEY = 'candy_cat_local_orders';
 const DONATION_RATE = 0.15;
-
-function crc16Ccitt(payload: string): string {
-  let crc = 0xffff;
-  for (let i = 0; i < payload.length; i++) {
-    crc ^= payload.charCodeAt(i) << 8;
-    for (let bit = 0; bit < 8; bit++) {
-      crc = (crc & 0x8000) !== 0 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
-    }
-  }
-  return crc.toString(16).toUpperCase().padStart(4, '0');
-}
-
-function buildLocalPixCode(amount: number, txid: string): string {
-  const tlv = (id: string, val: string) => `${id}${String(val.length).padStart(2, '0')}${val}`;
-  const cleanTxid = txid.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 25) || '***';
-  const body =
-    tlv('00', '01') +
-    tlv('01', '12') +
-    tlv('26', tlv('00', 'br.gov.bcb.pix') + tlv('01', PIX_KEY)) +
-    tlv('52', '0000') +
-    tlv('53', '986') +
-    (amount > 0 ? tlv('54', amount.toFixed(2)) : '') +
-    tlv('58', 'BR') +
-    tlv('59', 'CANDY CAT DOCERIA') +
-    tlv('60', 'SAO PAULO') +
-    tlv('62', tlv('05', cleanTxid)) +
-    '6304';
-  return `${body}${crc16Ccitt(body)}`;
-}
 
 const DEFAULT_PRODUCTS: Product[] = [
   {
@@ -89,6 +62,18 @@ const DEFAULT_PRODUCTS: Product[] = [
     unit: 'Porção individual',
     image: 'images/tortas.jpg',
     alt: 'Torta de limão com merengue, tartelete de morango e choux ao lado de uma xícara de café espresso',
+  },
+  // PRODUTO DE TESTE (R$ 1,00) — remova este item junto com o equivalente em backend/src/data/catalog.js.
+  {
+    id: 'item-teste-1-real',
+    title: 'Item de teste — R$ 1,00',
+    category: 'teste',
+    description:
+      'Produto de teste para validar pedidos e pagamentos. Pode ser removido do cardápio depois.',
+    price: 1,
+    unit: 'Unidade',
+    image: 'images/tortas.jpg',
+    alt: 'Item de teste do cardápio Candy Cat',
   },
 ];
 
@@ -343,7 +328,6 @@ export class CartService {
     }
 
     const localId = `CC-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    const txid = localId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
     const localOrders = this.loadLocalOrders();
     const alreadyBought = localOrders.some(
       (o) => o.customer?.email?.toLowerCase() === details.customer.email.toLowerCase(),
@@ -378,17 +362,9 @@ export class CartService {
       delivery: details.delivery,
       payment: {
         ...details.payment,
-        status: details.payment.method === 'pix' ? 'aguardando_pix' : 'aguardando_pagamento',
+        status: 'aguardando_pagamento',
       },
-      pix:
-        details.payment.method === 'pix'
-          ? {
-              key: PIX_KEY,
-              txid,
-              amount: totalSnapshot,
-              code: buildLocalPixCode(totalSnapshot, txid),
-            }
-          : null,
+      pix: null,
       status: 'recebido',
       createdAt: new Date().toISOString(),
       syncedWithBackend: false,
@@ -412,41 +388,6 @@ export class CartService {
     this.lastOrder.set(localOrder);
     this.clearBag();
     return { ok: true, order: localOrder };
-  }
-
-  async confirmPixPayment(orderId: string): Promise<OrderSummary | null> {
-    try {
-      const res = await fetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}/confirm-pix`, {
-        method: 'PATCH',
-        headers: { ...this.auth.getAuthHeaders() },
-      });
-      if (res.ok) {
-        const updated = (await res.json()) as OrderSummary;
-        const enriched: OrderSummary = { ...updated, syncedWithBackend: true };
-        if (this.lastOrder()?.id === orderId) {
-          this.lastOrder.set(enriched);
-        }
-        return enriched;
-      }
-    } catch {
-      // Fallback local
-    }
-
-    const updatedLocal = this.loadLocalOrders().map((o) =>
-      o.id === orderId
-        ? {
-            ...o,
-            status: 'confirmado',
-            payment: o.payment ? { ...o.payment, status: 'pago' as const } : undefined,
-          }
-        : o,
-    );
-    this.saveLocalOrders(updatedLocal);
-    const match = updatedLocal.find((o) => o.id === orderId) ?? null;
-    if (match && this.lastOrder()?.id === orderId) {
-      this.lastOrder.set(match);
-    }
-    return match;
   }
 
   async fetchMyOrders(): Promise<OrderSummary[]> {
@@ -490,6 +431,22 @@ export class CartService {
       return res.ok;
     } catch {
       return false;
+    }
+  }
+
+  async fetchDeliveryFee(
+    neighborhood: string,
+    mode: DeliveryMode = 'entrega',
+  ): Promise<number | null> {
+    if (mode === 'retirada') return 0;
+    try {
+      const qs = new URLSearchParams({ neighborhood, mode });
+      const res = await fetch(`${API_BASE}/shipping/fee?${qs}`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as { fee?: number };
+      return typeof data.fee === 'number' ? data.fee : null;
+    } catch {
+      return null;
     }
   }
 

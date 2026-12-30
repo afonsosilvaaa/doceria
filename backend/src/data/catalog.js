@@ -34,6 +34,18 @@ export const PRODUCTS = [
     image: 'images/tortas.jpg',
     alt: 'Torta de limão com merengue, tartelete de morango e choux ao lado de uma xícara de café espresso',
   },
+  // PRODUTO DE TESTE (R$ 1,00) — remova este objeto para tirá-lo do cardápio.
+  {
+    id: 'item-teste-1-real',
+    title: 'Item de teste — R$ 1,00',
+    category: 'teste',
+    description:
+      'Produto de teste para validar pedidos e pagamentos. Pode ser removido do cardápio depois.',
+    price: 1,
+    unit: 'Unidade',
+    image: 'images/tortas.jpg',
+    alt: 'Item de teste do cardápio Candy Cat',
+  },
 ];
 
 export const COUPONS = [

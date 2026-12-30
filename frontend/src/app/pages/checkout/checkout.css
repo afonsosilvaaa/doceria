@@ -78,6 +78,11 @@
 .checkout-main {
   gap: 1.5rem;
 }
+.checkout-main,
+.checkout-summary {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
 .form-group-block h2,
 .summary-header h2 {
   font-size: 1.25rem;
@@ -146,6 +151,10 @@
 .addr-remove,
 .recap-edit,
 .summary-edit-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0.25rem 0.15rem;
   border: 0;
   background: transparent;
   color: var(--accent);
@@ -245,7 +254,7 @@
 }
 .summary-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
 }
 .summary-items {
@@ -325,17 +334,20 @@
 }
 .checkout-coupon {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
   padding-top: 0.75rem;
   border-top: 1px solid var(--border);
 }
 .coupon-inline {
   display: flex;
+  min-width: 0;
   gap: 0.45rem;
 }
 .coupon-inline input {
   flex: 1;
   min-width: 0;
+  min-height: 44px;
   padding: 0.5rem 0.7rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
@@ -355,11 +367,12 @@
   font-size: 0.82rem;
 }
 .reward-chip {
+  min-height: 40px;
   border: 1px dashed var(--accent);
   background: #fff6e6;
   color: var(--accent);
   border-radius: 999px;
-  padding: 0.3rem 0.7rem;
+  padding: 0.45rem 0.8rem;
   font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
@@ -377,6 +390,14 @@
   }
   .checkout-summary {
     position: static;
+  }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .addr-remove,
+  .recap-edit,
+  .summary-edit-link,
+  .reward-chip {
+    min-height: 44px;
   }
 }
 @media (max-width: 600px) {

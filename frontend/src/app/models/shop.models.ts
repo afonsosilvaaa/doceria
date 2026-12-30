@@ -37,7 +37,13 @@ export interface PixData {
 
 export type DeliveryMode = 'entrega' | 'retirada';
 
-export type PaymentMethod = 'pix' | 'credito' | 'debito' | 'dinheiro';
+export type PaymentMethod =
+  | 'pix'
+  | 'mercadopago'
+  | 'pix_automatico'
+  | 'credito'
+  | 'debito'
+  | 'dinheiro';
 
 export interface CustomerInfo {
   name: string;
@@ -71,7 +77,9 @@ export interface SavedAddress {
 export interface PaymentInfo {
   method: PaymentMethod;
   changeFor: number | null;
-  status?: 'aguardando_pix' | 'aguardando_pagamento' | 'pago';
+  status?: 'aguardando_pagamento' | 'pago';
+  checkoutUrl?: string | null;
+  mpPaymentId?: string | null;
 }
 
 export interface CheckoutPayload {
@@ -94,6 +102,7 @@ export interface OrderSummary {
   subtotal?: number;
   total: number;
   discount: number;
+  deliveryFee?: number;
   donatedAmount: number;
   couponCode: string | null;
   rewardCoupon?: Coupon | null;

@@ -21,7 +21,6 @@ export class Orders {
   protected readonly loading = signal(true);
   protected readonly expandedPixId = signal<string | null>(null);
   protected readonly copiedKey = signal<string | null>(null);
-  protected readonly confirmingId = signal<string | null>(null);
 
   constructor() {
     void this.loadData();
@@ -59,18 +58,6 @@ export class Orders {
     }
   }
 
-  protected async confirmPix(orderId: string): Promise<void> {
-    this.confirmingId.set(orderId);
-    try {
-      const updated = await this.cart.confirmPixPayment(orderId);
-      if (updated) {
-        this.orders.update((list) => list.map((o) => (o.id === orderId ? updated : o)));
-      }
-    } finally {
-      this.confirmingId.set(null);
-    }
-  }
-
   protected formatDate(iso?: string): string {
     if (!iso) return '';
     try {
@@ -90,10 +77,7 @@ export class Orders {
     if (order.payment?.status === 'pago' || order.status === 'confirmado') {
       return 'Confirmado · Pago';
     }
-    if (order.payment?.status === 'aguardando_pix') {
-      return 'Aguardando Pix';
-    }
-    return 'Recebido';
+    return 'Aguardando pagamento';
   }
 
   protected isCouponUsed(coupon: Coupon): boolean {

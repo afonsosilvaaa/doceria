@@ -1,4 +1,7 @@
-export const PIX_KEY = process.env.PIX_KEY || 'pagamentos@candycat.com.br';
+export function getPixKey() {
+  return String(process.env.PIX_KEY ?? '').trim();
+}
+
 export const PIX_MERCHANT_NAME = process.env.PIX_MERCHANT_NAME || 'CANDY CAT DOCERIA';
 export const PIX_MERCHANT_CITY = process.env.PIX_MERCHANT_CITY || 'SAO PAULO';
 
@@ -46,16 +49,20 @@ export function crc16Ccitt(payload) {
  * Generates an official Banco Central do Brasil Pix BR Code (EMV QRCPS-MPM).
  */
 export function generatePixPayload({
-  key = PIX_KEY,
+  key,
   amount,
   txid,
   merchantName = PIX_MERCHANT_NAME,
   merchantCity = PIX_MERCHANT_CITY,
 }) {
+  const resolvedKey = String(key ?? getPixKey()).trim();
+  if (!resolvedKey) {
+    throw new Error('PIX_KEY não configurada.');
+  }
   const safeAmount = Number(amount);
   const safeTxid = normalizeTxid(txid);
   const gui = tlv('00', 'br.gov.bcb.pix');
-  const keyField = tlv('01', String(key).trim());
+  const keyField = tlv('01', resolvedKey);
   const merchantAccount = tlv('26', `${gui}${keyField}`);
 
   const fields = [
@@ -80,7 +87,7 @@ export function generatePixPayload({
   const withoutCrc = `${fields.join('')}6304`;
   const crc = crc16Ccitt(withoutCrc);
   return {
-    key: String(key).trim(),
+    key: resolvedKey,
     txid: safeTxid,
     amount: Number.isFinite(safeAmount) ? Number(safeAmount.toFixed(2)) : 0,
     code: `${withoutCrc}${crc}`,

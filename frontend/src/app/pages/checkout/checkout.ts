@@ -12,7 +12,6 @@ import { AuthService } from '../../services/auth.service';
 import {
   CartService,
   PAYMENT_METHOD_LABELS,
-  PIX_KEY,
   STORE_ADDRESS,
   STORE_WHATSAPP_NUMBER,
 } from '../../services/cart.service';
@@ -41,24 +40,18 @@ export class Checkout {
   private readonly sanitizer = inject(DomSanitizer);
 
   protected readonly storeAddress = STORE_ADDRESS;
-  protected readonly pixKey = PIX_KEY;
   protected readonly paymentLabels = PAYMENT_METHOD_LABELS;
 
   protected readonly paymentOptions: PaymentOption[] = [
     {
       id: 'pix',
-      title: 'Pix',
-      description: 'Aprovação rápida. A chave Pix aparece na confirmação ou enviamos no WhatsApp.',
+      title: 'Pix direto',
+      description: 'Use a chave Pix e o QR Code gerados na confirmação. A loja confirma o pagamento.',
     },
     {
-      id: 'credito',
-      title: 'Cartão de crédito',
-      description: 'Pague na entrega/retirada com maquininha ou solicite o link pelo WhatsApp.',
-    },
-    {
-      id: 'debito',
-      title: 'Cartão de débito',
-      description: 'Pagamento via maquininha no momento da entrega ou retirada.',
+      id: 'mercadopago',
+      title: 'Cartão ou Pix automático',
+      description: 'Pague com cartão de crédito/débito ou Pix pelo Mercado Pago Checkout Pro.',
     },
     {
       id: 'dinheiro',
@@ -72,8 +65,13 @@ export class Checkout {
   protected readonly pixCopied = signal(false);
   protected readonly pixCodeCopied = signal(false);
   protected readonly rewardCopied = signal(false);
-  protected readonly confirmingPix = signal(false);
   protected readonly couponInput = signal('');
+  protected readonly deliveryFee = signal(0);
+  private feeRequestId = 0;
+
+  protected readonly orderTotal = computed(() =>
+    Number((this.cart.total() + this.deliveryFee()).toFixed(2)),
+  );
 
   // Customer info
   protected readonly name = signal(this.auth.currentUser()?.name ?? '');
@@ -151,7 +149,7 @@ export class Checkout {
       }
     }
 
-    const total = order?.total ?? this.cart.total();
+    const total = order?.total ?? this.orderTotal();
     const coupon = order?.couponCode ?? this.cart.appliedCoupon()?.code;
     if (coupon) {
       lines.push(`Cupom: ${coupon}`);
@@ -223,6 +221,12 @@ export class Checkout {
   protected selectDeliveryMode(mode: DeliveryMode): void {
     this.deliveryMode.set(mode);
     this.error.set('');
+    void this.refreshDeliveryFee();
+  }
+
+  protected onNeighborhoodChange(raw: string): void {
+    this.neighborhood.set(raw);
+    void this.refreshDeliveryFee();
   }
 
   protected selectSavedAddress(addressId: string): void {
@@ -236,6 +240,7 @@ export class Checkout {
       this.neighborhood.set('');
       this.city.set('');
       this.reference.set('');
+      void this.refreshDeliveryFee();
       return;
     }
     const found = this.savedAddresses().find((a) => a.id === addressId);
@@ -307,9 +312,9 @@ export class Checkout {
 
     const changeValue = this.parseChangeFor();
     if (this.paymentMethod() === 'dinheiro' && this.changeFor().trim()) {
-      if (changeValue === null || changeValue < this.cart.total()) {
+      if (changeValue === null || changeValue < this.orderTotal()) {
         this.error.set(
-          `Informe um valor de troco igual ou maior que ${this.cart.formatPrice(this.cart.total())}.`,
+          `Informe um valor de troco igual ou maior que ${this.cart.formatPrice(this.orderTotal())}.`,
         );
         return;
       }
@@ -344,12 +349,19 @@ export class Checkout {
     }
 
     this.confirmedOrder.set(result.order);
+    if (result.order.payment?.checkoutUrl) {
+      window.location.assign(result.order.payment.checkoutUrl);
+      return;
+    }
     this.step.set('confirmation');
     this.scrollTop();
   }
 
   protected async copyPixKey(): Promise<void> {
-    await this.copyText(this.pixKey, this.pixCopied);
+    const key = this.confirmedOrder()?.pix?.key;
+    if (key) {
+      await this.copyText(key, this.pixCopied);
+    }
   }
 
   protected async copyPixCode(): Promise<void> {
@@ -363,20 +375,6 @@ export class Checkout {
     const code = this.confirmedOrder()?.rewardCoupon?.code;
     if (code) {
       await this.copyText(code, this.rewardCopied);
-    }
-  }
-
-  protected async markPixPaid(): Promise<void> {
-    const order = this.confirmedOrder();
-    if (!order || this.confirmingPix()) return;
-    this.confirmingPix.set(true);
-    try {
-      const updated = await this.cart.confirmPixPayment(order.id);
-      if (updated) {
-        this.confirmedOrder.set(updated);
-      }
-    } finally {
-      this.confirmingPix.set(false);
     }
   }
 
@@ -480,6 +478,25 @@ export class Checkout {
     this.neighborhood.set(address.neighborhood);
     this.city.set(address.city);
     this.reference.set(address.reference);
+    void this.refreshDeliveryFee();
+  }
+
+  private async refreshDeliveryFee(): Promise<void> {
+    const requestId = ++this.feeRequestId;
+    const mode = this.deliveryMode();
+    if (mode === 'retirada') {
+      this.deliveryFee.set(0);
+      return;
+    }
+    const neighborhood = this.getActiveAddressData().neighborhood.trim();
+    if (!neighborhood) {
+      this.deliveryFee.set(0);
+      return;
+    }
+    const fee = await this.cart.fetchDeliveryFee(neighborhood, mode);
+    if (requestId === this.feeRequestId) {
+      this.deliveryFee.set(fee ?? 0);
+    }
   }
 
   private saveCurrentAddressIfNew(): void {

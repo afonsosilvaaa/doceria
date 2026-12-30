@@ -1,34 +1,52 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { createClient } from '@libsql/client';
 import { COUPONS, DONATION_RATE, PRODUCTS } from './catalog.js';
-import { generatePixPayload, PIX_KEY } from '../utils/pix.js';
+import { getDeliveryFee } from './shipping.js';
+import { generatePixPayload, getPixKey } from '../utils/pix.js';
 import { generateQrSvg } from '../utils/qr.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dirname, '../../data');
-export const DB_PATH = join(DATA_DIR, 'candycat.db');
 const LEGACY_JSON_PATH = join(DATA_DIR, 'db.json');
 
 let dbInstance = null;
+let dbInitPromise = null;
 
-export function getDb() {
+export async function getDb() {
   if (dbInstance) return dbInstance;
-  mkdirSync(DATA_DIR, { recursive: true });
-  const db = new DatabaseSync(DB_PATH);
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
-  initSchema(db);
-  seedDefaults(db);
-  migrateLegacyJsonIfNeeded(db);
+  if (!dbInitPromise) {
+    dbInitPromise = initializeDb().catch((err) => {
+      dbInitPromise = null;
+      throw err;
+    });
+  }
+  return dbInitPromise;
+}
+
+async function initializeDb() {
+  const url = process.env.TURSO_DATABASE_URL;
+  if (!url) {
+    throw new Error('TURSO_DATABASE_URL não configurada.');
+  }
+
+  const db = createClient({
+    url,
+    authToken: process.env.TURSO_AUTH_TOKEN,
+  });
+
+  await db.execute('PRAGMA foreign_keys = ON;');
+  await initSchema(db);
+  await seedDefaults(db);
+  await migrateLegacyJsonIfNeeded(db);
   dbInstance = db;
   return db;
 }
 
-function initSchema(db) {
-  db.exec(`
+async function initSchema(db) {
+  await db.executeMultiple(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -105,10 +123,14 @@ function initSchema(db) {
       coupon_code TEXT,
       subtotal REAL NOT NULL,
       discount REAL NOT NULL DEFAULT 0,
+      delivery_fee REAL NOT NULL DEFAULT 0,
       total REAL NOT NULL,
       donated_amount REAL NOT NULL,
       status TEXT NOT NULL DEFAULT 'recebido',
       reward_coupon_code TEXT,
+      checkout_url TEXT,
+      mp_preference_id TEXT,
+      mp_payment_id TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
     );
@@ -131,89 +153,133 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_coupons_owner_user_id ON coupons(owner_user_id);
     CREATE INDEX IF NOT EXISTS idx_addresses_user_id ON addresses(user_id);
   `);
-}
 
-function seedDefaults(db) {
-  const now = new Date().toISOString();
-
-  const insertProduct = db.prepare(`
-    INSERT OR IGNORE INTO products
-      (id, title, category, description, price, unit, image, alt, stock, active, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-  `);
-  PRODUCTS.forEach((p, idx) => {
-    insertProduct.run(
-      p.id,
-      p.title,
-      p.category,
-      p.description,
-      p.price,
-      p.unit,
-      p.image,
-      p.alt,
-      p.stock ?? 30,
-      idx,
-    );
-  });
-
-  const insertCoupon = db.prepare(`
-    INSERT OR IGNORE INTO coupons
-      (code, description, type, value, min_subtotal, owner_email, owner_user_id, single_use, source, created_at)
-    VALUES (?, ?, ?, ?, ?, NULL, NULL, 0, 'promo', ?)
-  `);
-  for (const c of COUPONS) {
-    insertCoupon.run(c.code, c.description, c.type, c.value, c.minSubtotal ?? 0, now);
+  // Migrações incrementais para bancos já criados.
+  const { rows: orderColumns } = await db.execute('PRAGMA table_info(orders)');
+  const existingOrderColumns = new Set(orderColumns.map((column) => column.name));
+  const orderMigrations = [
+    ['delivery_fee', 'REAL NOT NULL DEFAULT 0'],
+    ['checkout_url', 'TEXT'],
+    ['mp_preference_id', 'TEXT'],
+    ['mp_payment_id', 'TEXT'],
+  ];
+  for (const [columnName, definition] of orderMigrations) {
+    if (!existingOrderColumns.has(columnName)) {
+      await db.execute(`ALTER TABLE orders ADD COLUMN ${columnName} ${definition}`);
+    }
   }
 }
 
-function migrateLegacyJsonIfNeeded(db) {
+async function seedDefaults(db) {
+  const now = new Date().toISOString();
+  const statements = [];
+
+  PRODUCTS.forEach((p, idx) => {
+    statements.push({
+      sql: `
+        INSERT INTO products
+          (id, title, category, description, price, unit, image, alt, stock, active, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          category = excluded.category,
+          description = excluded.description,
+          price = excluded.price,
+          unit = excluded.unit,
+          image = excluded.image,
+          alt = excluded.alt,
+          active = 1,
+          sort_order = excluded.sort_order
+      `,
+      args: [
+        p.id,
+        p.title,
+        p.category,
+        p.description,
+        p.price,
+        p.unit,
+        p.image,
+        p.alt,
+        p.stock ?? 30,
+        idx,
+      ],
+    });
+  });
+
+  for (const c of COUPONS) {
+    statements.push({
+      sql: `
+        INSERT OR IGNORE INTO coupons
+          (code, description, type, value, min_subtotal, owner_email, owner_user_id, single_use, source, created_at)
+        VALUES (?, ?, ?, ?, ?, NULL, NULL, 0, 'promo', ?)
+      `,
+      args: [c.code, c.description, c.type, c.value, c.minSubtotal ?? 0, now],
+    });
+  }
+
+  if (statements.length > 0) {
+    await db.batch(statements, 'write');
+  }
+
+  // Produtos removidos de catalog.js deixam de aparecer no cardápio.
+  const catalogIds = PRODUCTS.map((p) => p.id);
+  if (catalogIds.length > 0) {
+    await db.execute({
+      sql: `UPDATE products SET active = 0 WHERE id NOT IN (${catalogIds.map(() => '?').join(', ')})`,
+      args: catalogIds,
+    });
+  }
+}
+
+async function migrateLegacyJsonIfNeeded(db) {
   if (!existsSync(LEGACY_JSON_PATH)) return;
-  const userCount = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
-  const orderCount = db.prepare('SELECT COUNT(*) AS count FROM orders').get().count;
+  const userCount = Number(
+    (await db.execute('SELECT COUNT(*) AS count FROM users')).rows[0].count,
+  );
+  const orderCount = Number(
+    (await db.execute('SELECT COUNT(*) AS count FROM orders')).rows[0].count,
+  );
   if (userCount > 0 || orderCount > 0) return;
 
   try {
     const raw = JSON.parse(readFileSync(LEGACY_JSON_PATH, 'utf8'));
     const users = Array.isArray(raw.users) ? raw.users : [];
     const orders = Array.isArray(raw.orders) ? raw.orders : [];
+    const statements = [];
 
-    const insertUser = db.prepare(`
-      INSERT OR IGNORE INTO users (id, name, email, password_hash, phone, created_at)
-      VALUES (?, ?, ?, ?, '', ?)
-    `);
-    const insertOrder = db.prepare(`
-      INSERT OR IGNORE INTO orders (
-        id, user_id, customer_name, customer_email, customer_phone,
-        delivery_mode, delivery_street, delivery_number, delivery_complement,
-        delivery_neighborhood, delivery_city, delivery_zip_code, delivery_reference,
-        payment_method, payment_change_for, payment_status,
-        coupon_code, subtotal, discount, total, donated_amount, status, created_at
-      ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const insertOrderItem = db.prepare(`
-      INSERT INTO order_items (order_id, product_id, title, unit_price, quantity, line_total)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-
-    db.exec('BEGIN');
-    try {
-      for (const u of users) {
-        if (!u?.id || !u?.email || !u?.passwordHash) continue;
-        insertUser.run(
+    for (const u of users) {
+      if (!u?.id || !u?.email || !u?.passwordHash) continue;
+      statements.push({
+        sql: `
+          INSERT OR IGNORE INTO users (id, name, email, password_hash, phone, created_at)
+          VALUES (?, ?, ?, ?, '', ?)
+        `,
+        args: [
           u.id,
           String(u.name ?? 'Cliente'),
           String(u.email).toLowerCase(),
           u.passwordHash,
           u.createdAt || new Date().toISOString(),
-        );
-      }
+        ],
+      });
+    }
 
-      for (const o of orders) {
-        if (!o?.id) continue;
-        const c = o.customer ?? {};
-        const d = o.delivery ?? {};
-        const p = o.payment ?? {};
-        insertOrder.run(
+    for (const o of orders) {
+      if (!o?.id) continue;
+      const c = o.customer ?? {};
+      const d = o.delivery ?? {};
+      const p = o.payment ?? {};
+      statements.push({
+        sql: `
+          INSERT OR IGNORE INTO orders (
+            id, user_id, customer_name, customer_email, customer_phone,
+            delivery_mode, delivery_street, delivery_number, delivery_complement,
+            delivery_neighborhood, delivery_city, delivery_zip_code, delivery_reference,
+            payment_method, payment_change_for, payment_status,
+            coupon_code, subtotal, discount, total, donated_amount, status, created_at
+          ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+        args: [
           o.id,
           c.name ?? '',
           String(c.email ?? '').toLowerCase(),
@@ -228,7 +294,7 @@ function migrateLegacyJsonIfNeeded(db) {
           d.reference ?? '',
           p.method ?? 'pix',
           p.changeFor ?? null,
-          p.method === 'pix' ? 'aguardando_pix' : 'aguardando_pagamento',
+          'aguardando_pagamento',
           o.couponCode ?? null,
           Number(o.subtotal ?? 0),
           Number(o.discount ?? 0),
@@ -236,22 +302,29 @@ function migrateLegacyJsonIfNeeded(db) {
           Number(o.donatedAmount ?? 0),
           o.status ?? 'recebido',
           o.createdAt || new Date().toISOString(),
-        );
-        for (const item of Array.isArray(o.items) ? o.items : []) {
-          insertOrderItem.run(
+        ],
+      });
+
+      for (const item of Array.isArray(o.items) ? o.items : []) {
+        statements.push({
+          sql: `
+            INSERT INTO order_items (order_id, product_id, title, unit_price, quantity, line_total)
+            VALUES (?, ?, ?, ?, ?, ?)
+          `,
+          args: [
             o.id,
             item.productId,
             item.title,
             Number(item.unitPrice ?? 0),
             Number(item.quantity ?? 1),
             Number(item.lineTotal ?? 0),
-          );
-        }
+          ],
+        });
       }
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
+    }
+
+    if (statements.length > 0) {
+      await db.batch(statements, 'write');
     }
   } catch (err) {
     console.warn('Falha ao migrar db.json legado:', err.message);
@@ -300,56 +373,59 @@ export function mapAddressRow(row) {
   };
 }
 
-export function listProducts() {
-  const db = getDb();
-  return db
-    .prepare('SELECT * FROM products WHERE active = 1 ORDER BY sort_order ASC, title ASC')
-    .all()
-    .map(mapProductRow);
+export async function listProducts() {
+  const db = await getDb();
+  const { rows } = await db.execute(
+    'SELECT * FROM products WHERE active = 1 ORDER BY sort_order ASC, title ASC',
+  );
+  return rows.map(mapProductRow);
 }
 
-export function getProductById(id) {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM products WHERE id = ? AND active = 1').get(id);
-  return row ? mapProductRow(row) : null;
+export async function getProductById(id) {
+  const db = await getDb();
+  const { rows } = await db.execute({
+    sql: 'SELECT * FROM products WHERE id = ? AND active = 1',
+    args: [id],
+  });
+  return rows[0] ? mapProductRow(rows[0]) : null;
 }
 
-export function listPublicCoupons() {
-  const db = getDb();
-  return db
-    .prepare(
-      `SELECT * FROM coupons
-       WHERE owner_email IS NULL AND owner_user_id IS NULL
-       ORDER BY min_subtotal ASC, code ASC`,
-    )
-    .all()
-    .map(mapCouponRow);
+export async function listPublicCoupons() {
+  const db = await getDb();
+  const { rows } = await db.execute(
+    `SELECT * FROM coupons
+     WHERE owner_email IS NULL AND owner_user_id IS NULL
+     ORDER BY min_subtotal ASC, code ASC`,
+  );
+  return rows.map(mapCouponRow);
 }
 
-export function listUserCoupons({ userId = null, email = null }) {
-  const db = getDb();
+export async function listUserCoupons({ userId = null, email = null }) {
+  const db = await getDb();
   const cleanEmail = email ? String(email).trim().toLowerCase() : null;
   if (!userId && !cleanEmail) return [];
 
-  const rows = db
-    .prepare(
-      `SELECT * FROM coupons
-       WHERE ((? IS NOT NULL AND owner_user_id = ?) OR (? IS NOT NULL AND LOWER(owner_email) = ?))
-       ORDER BY used_at IS NOT NULL ASC, created_at DESC`,
-    )
-    .all(userId, userId, cleanEmail, cleanEmail);
+  const { rows } = await db.execute({
+    sql: `SELECT * FROM coupons
+          WHERE ((? IS NOT NULL AND owner_user_id = ?) OR (? IS NOT NULL AND LOWER(owner_email) = ?))
+          ORDER BY used_at IS NOT NULL ASC, created_at DESC`,
+    args: [userId, userId, cleanEmail, cleanEmail],
+  });
 
   return rows.map(mapCouponRow);
 }
 
-export function evaluateCouponFromDb(rawCode, subtotal, { userId = null, email = null } = {}) {
+async function evaluateCoupon(executor, rawCode, subtotal, { userId = null, email = null } = {}) {
   const code = String(rawCode ?? '').trim().toUpperCase();
   if (!code) {
     return { valid: false, message: 'Digite um código de cupom.' };
   }
 
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM coupons WHERE UPPER(code) = ?').get(code);
+  const { rows } = await executor.execute({
+    sql: 'SELECT * FROM coupons WHERE UPPER(code) = ?',
+    args: [code],
+  });
+  const row = rows[0];
   if (!row) {
     return { valid: false, message: 'Cupom não encontrado ou expirado.' };
   }
@@ -388,35 +464,41 @@ export function evaluateCouponFromDb(rawCode, subtotal, { userId = null, email =
   };
 }
 
-function generateUniqueRewardCode(db) {
+export async function evaluateCouponFromDb(rawCode, subtotal, options = {}) {
+  const db = await getDb();
+  return evaluateCoupon(db, rawCode, subtotal, options);
+}
+
+async function generateUniqueRewardCode(executor) {
   for (let i = 0; i < 10; i++) {
     const suffix = randomBytes(3).toString('hex').toUpperCase();
     const candidate = `VOLTE20-${suffix}`;
-    const exists = db.prepare('SELECT 1 FROM coupons WHERE code = ?').get(candidate);
-    if (!exists) return candidate;
+    const { rows } = await executor.execute({
+      sql: 'SELECT 1 FROM coupons WHERE code = ?',
+      args: [candidate],
+    });
+    if (rows.length === 0) return candidate;
   }
   return `VOLTE20-${randomUUID().slice(0, 6).toUpperCase()}`;
 }
 
-export function buildOrderObject(row, includeQr = false) {
-  const db = getDb();
-  const items = db
-    .prepare(
-      'SELECT product_id, title, unit_price, quantity, line_total FROM order_items WHERE order_id = ? ORDER BY id ASC',
-    )
-    .all(row.id)
-    .map((item) => ({
-      productId: item.product_id,
-      title: item.title,
-      unitPrice: Number(item.unit_price),
-      quantity: Number(item.quantity),
-      lineTotal: Number(item.line_total),
-    }));
+async function buildOrderObjectWith(executor, row, includeQr = false) {
+  const { rows: itemRows } = await executor.execute({
+    sql: 'SELECT product_id, title, unit_price, quantity, line_total FROM order_items WHERE order_id = ? ORDER BY id ASC',
+    args: [row.id],
+  });
+  const items = itemRows.map((item) => ({
+    productId: item.product_id,
+    title: item.title,
+    unitPrice: Number(item.unit_price),
+    quantity: Number(item.quantity),
+    lineTotal: Number(item.line_total),
+  }));
 
   let pix = null;
   if (row.payment_method === 'pix' && row.pix_code) {
     pix = {
-      key: PIX_KEY,
+      key: getPixKey(),
       txid: row.pix_txid || row.id.replace(/[^A-Za-z0-9]/g, '').toUpperCase(),
       amount: Number(row.total),
       code: row.pix_code,
@@ -426,8 +508,11 @@ export function buildOrderObject(row, includeQr = false) {
 
   let rewardCoupon = null;
   if (row.reward_coupon_code) {
-    const rewardRow = db.prepare('SELECT * FROM coupons WHERE code = ?').get(row.reward_coupon_code);
-    if (rewardRow) rewardCoupon = mapCouponRow(rewardRow);
+    const { rows: rewardRows } = await executor.execute({
+      sql: 'SELECT * FROM coupons WHERE code = ?',
+      args: [row.reward_coupon_code],
+    });
+    if (rewardRows[0]) rewardCoupon = mapCouponRow(rewardRows[0]);
   }
 
   return {
@@ -453,12 +538,15 @@ export function buildOrderObject(row, includeQr = false) {
       method: row.payment_method,
       changeFor: row.payment_change_for === null ? null : Number(row.payment_change_for),
       status: row.payment_status,
+      checkoutUrl: row.checkout_url ?? null,
+      mpPaymentId: row.mp_payment_id ?? null,
     },
     pix,
     couponCode: row.coupon_code ?? null,
     rewardCoupon,
     subtotal: Number(row.subtotal),
     discount: Number(row.discount),
+    deliveryFee: Number(row.delivery_fee ?? 0),
     total: Number(row.total),
     donatedAmount: Number(row.donated_amount),
     status: row.status,
@@ -466,33 +554,43 @@ export function buildOrderObject(row, includeQr = false) {
   };
 }
 
-export function createOrderInDb({ items, couponCode, customer, delivery, payment, userId = null }) {
-  const db = getDb();
+export async function buildOrderObject(row, includeQr = false) {
+  const db = await getDb();
+  return buildOrderObjectWith(db, row, includeQr);
+}
+
+export async function createOrderInDb({ items, couponCode, customer, delivery, payment, userId = null }) {
+  const db = await getDb();
   const cleanEmail = customer.email.trim().toLowerCase();
   const now = new Date().toISOString();
+  const tx = await db.transaction('write');
 
-  db.exec('BEGIN IMMEDIATE');
   try {
     // Resolve linked user account if buyer isn't logged in but email already exists
     let resolvedUserId = userId;
     if (!resolvedUserId) {
-      const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(cleanEmail);
-      if (existingUser) resolvedUserId = existingUser.id;
+      const { rows } = await tx.execute({
+        sql: 'SELECT id FROM users WHERE LOWER(email) = ?',
+        args: [cleanEmail],
+      });
+      if (rows[0]) resolvedUserId = rows[0].id;
     }
 
-    // Validate items & stock against SQLite
+    // Validate items & stock against the database
     const orderItems = [];
     for (const rawItem of items) {
-      const productRow = db
-        .prepare('SELECT * FROM products WHERE id = ? AND active = 1')
-        .get(rawItem.productId);
+      const { rows } = await tx.execute({
+        sql: 'SELECT * FROM products WHERE id = ? AND active = 1',
+        args: [rawItem.productId],
+      });
+      const productRow = rows[0];
       const quantity = Number(rawItem.quantity);
       if (!productRow || !Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
-        db.exec('ROLLBACK');
+        await tx.rollback();
         return { error: 'Item inválido na sacola.', status: 400 };
       }
       if (Number(productRow.stock) < quantity) {
-        db.exec('ROLLBACK');
+        await tx.rollback();
         return {
           error: `Estoque insuficiente para ${productRow.title} (disponível: ${productRow.stock}).`,
           status: 409,
@@ -512,27 +610,30 @@ export function createOrderInDb({ items, couponCode, customer, delivery, payment
     let appliedCoupon = null;
 
     if (couponCode) {
-      const check = evaluateCouponFromDb(couponCode, subtotal, {
+      const check = await evaluateCoupon(tx, couponCode, subtotal, {
         userId: resolvedUserId,
         email: cleanEmail,
       });
       if (!check.valid) {
-        db.exec('ROLLBACK');
+        await tx.rollback();
         return { error: check.message, status: 400 };
       }
       discount = check.discount;
       appliedCoupon = check.coupon;
     }
 
-    const total = Number(Math.max(0, subtotal - discount).toFixed(2));
-    const donatedAmount = Number((total * DONATION_RATE).toFixed(2));
+    const goodsTotal = Number(Math.max(0, subtotal - discount).toFixed(2));
+    const deliveryFee =
+      delivery.mode === 'entrega' ? getDeliveryFee(delivery.neighborhood) : 0;
+    const total = Number((goodsTotal + deliveryFee).toFixed(2));
+    const donatedAmount = Number((goodsTotal * DONATION_RATE).toFixed(2));
 
     if (
       payment.method === 'dinheiro' &&
       payment.changeFor !== null &&
       payment.changeFor < total
     ) {
-      db.exec('ROLLBACK');
+      await tx.rollback();
       return {
         error: 'O valor para troco deve ser maior ou igual ao total do pedido.',
         status: 400,
@@ -540,23 +641,31 @@ export function createOrderInDb({ items, couponCode, customer, delivery, payment
     }
 
     // Check if this is the buyer's FIRST purchase (no prior orders AND no prior first-purchase reward coupon)
-    const priorOrders = db
-      .prepare(
-        `SELECT COUNT(*) AS count FROM orders
-         WHERE LOWER(customer_email) = ?
-            OR (? IS NOT NULL AND user_id = ?)`,
-      )
-      .get(cleanEmail, resolvedUserId, resolvedUserId).count;
+    const priorOrders = Number(
+      (
+        await tx.execute({
+          sql: `SELECT COUNT(*) AS count FROM orders
+                WHERE LOWER(customer_email) = ?
+                   OR (? IS NOT NULL AND user_id = ?)`,
+          args: [cleanEmail, resolvedUserId, resolvedUserId],
+        })
+      ).rows[0].count,
+    );
 
-    const priorReward = db
-      .prepare(
-        `SELECT 1 FROM coupons
-         WHERE source = 'primeira_compra'
-           AND (LOWER(owner_email) = ? OR (? IS NOT NULL AND owner_user_id = ?))`,
-      )
-      .get(cleanEmail, resolvedUserId, resolvedUserId);
+    const { rows: priorRewardRows } = await tx.execute({
+      sql: `SELECT 1 FROM coupons
+            WHERE source = 'primeira_compra'
+              AND (LOWER(owner_email) = ? OR (? IS NOT NULL AND owner_user_id = ?))`,
+      args: [cleanEmail, resolvedUserId, resolvedUserId],
+    });
+    const priorReward = priorRewardRows[0];
 
     const isFirstPurchase = priorOrders === 0 && !priorReward;
+
+    if (payment.method === 'pix' && !getPixKey()) {
+      await tx.rollback();
+      return { error: 'Pagamento Pix indisponível no momento.', status: 503 };
+    }
 
     const orderId = `CC-${randomUUID().slice(0, 8).toUpperCase()}`;
     const txid = orderId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
@@ -564,132 +673,236 @@ export function createOrderInDb({ items, couponCode, customer, delivery, payment
       payment.method === 'pix'
         ? generatePixPayload({ amount: total, txid })
         : null;
-    const paymentStatus = payment.method === 'pix' ? 'aguardando_pix' : 'aguardando_pagamento';
+    const paymentStatus = 'aguardando_pagamento';
 
     let rewardCouponCode = null;
     if (isFirstPurchase) {
-      rewardCouponCode = generateUniqueRewardCode(db);
-      db.prepare(
-        `INSERT INTO coupons
-          (code, description, type, value, min_subtotal, owner_email, owner_user_id, single_use, source, created_at)
-         VALUES (?, ?, 'percent', 20, 0, ?, ?, 1, 'primeira_compra', ?)`,
-      ).run(
-        rewardCouponCode,
-        '20% de desconto — recompensa pela sua primeira compra!',
-        cleanEmail,
-        resolvedUserId,
-        now,
-      );
+      rewardCouponCode = await generateUniqueRewardCode(tx);
+      await tx.execute({
+        sql: `INSERT INTO coupons
+                (code, description, type, value, min_subtotal, owner_email, owner_user_id, single_use, source, created_at)
+              VALUES (?, ?, 'percent', 20, 0, ?, ?, 1, 'primeira_compra', ?)`,
+        args: [
+          rewardCouponCode,
+          '20% de desconto — recompensa pela sua primeira compra!',
+          cleanEmail,
+          resolvedUserId,
+          now,
+        ],
+      });
     }
 
-    db.prepare(
-      `INSERT INTO orders (
-        id, user_id, customer_name, customer_email, customer_phone,
-        delivery_mode, delivery_street, delivery_number, delivery_complement,
-        delivery_neighborhood, delivery_city, delivery_zip_code, delivery_reference,
-        payment_method, payment_change_for, payment_status, pix_code, pix_txid,
-        coupon_code, subtotal, discount, total, donated_amount, status, reward_coupon_code, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recebido', ?, ?)`,
-    ).run(
-      orderId,
-      resolvedUserId,
-      customer.name,
-      cleanEmail,
-      customer.phone,
-      delivery.mode,
-      delivery.street,
-      delivery.number,
-      delivery.complement,
-      delivery.neighborhood,
-      delivery.city,
-      delivery.zipCode,
-      delivery.reference,
-      payment.method,
-      payment.changeFor,
-      paymentStatus,
-      pixData?.code ?? null,
-      pixData?.txid ?? null,
-      appliedCoupon?.code ?? null,
-      subtotal,
-      discount,
-      total,
-      donatedAmount,
-      rewardCouponCode,
-      now,
-    );
+    await tx.execute({
+      sql: `INSERT INTO orders (
+              id, user_id, customer_name, customer_email, customer_phone,
+              delivery_mode, delivery_street, delivery_number, delivery_complement,
+              delivery_neighborhood, delivery_city, delivery_zip_code, delivery_reference,
+              payment_method, payment_change_for, payment_status, pix_code, pix_txid,
+              coupon_code, subtotal, discount, delivery_fee, total, donated_amount, status, reward_coupon_code, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recebido', ?, ?)`,
+      args: [
+        orderId,
+        resolvedUserId,
+        customer.name,
+        cleanEmail,
+        customer.phone,
+        delivery.mode,
+        delivery.street,
+        delivery.number,
+        delivery.complement,
+        delivery.neighborhood,
+        delivery.city,
+        delivery.zipCode,
+        delivery.reference,
+        payment.method,
+        payment.changeFor,
+        paymentStatus,
+        pixData?.code ?? null,
+        pixData?.txid ?? null,
+        appliedCoupon?.code ?? null,
+        subtotal,
+        discount,
+        deliveryFee,
+        total,
+        donatedAmount,
+        rewardCouponCode,
+        now,
+      ],
+    });
 
-    const insertItem = db.prepare(`
-      INSERT INTO order_items (order_id, product_id, title, unit_price, quantity, line_total)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-    const decrementStock = db.prepare(`
-      UPDATE products SET stock = stock - ? WHERE id = ?
-    `);
     for (const item of orderItems) {
-      insertItem.run(orderId, item.productId, item.title, item.unitPrice, item.quantity, item.lineTotal);
-      decrementStock.run(item.quantity, item.productId);
+      await tx.execute({
+        sql: `INSERT INTO order_items (order_id, product_id, title, unit_price, quantity, line_total)
+              VALUES (?, ?, ?, ?, ?, ?)`,
+        args: [orderId, item.productId, item.title, item.unitPrice, item.quantity, item.lineTotal],
+      });
+      await tx.execute({
+        sql: 'UPDATE products SET stock = stock - ? WHERE id = ?',
+        args: [item.quantity, item.productId],
+      });
     }
 
     if (appliedCoupon?.singleUse) {
-      db.prepare('UPDATE coupons SET used_at = ?, used_order_id = ? WHERE code = ?').run(
-        now,
-        orderId,
-        appliedCoupon.code,
-      );
+      await tx.execute({
+        sql: 'UPDATE coupons SET used_at = ?, used_order_id = ? WHERE code = ?',
+        args: [now, orderId, appliedCoupon.code],
+      });
     }
 
     // Save address automatically for logged-in users when delivering
     if (resolvedUserId && delivery.mode === 'entrega' && delivery.street && delivery.number) {
-      const existingAddr = db
-        .prepare(
-          `SELECT id FROM addresses
-           WHERE user_id = ? AND zip_code = ? AND LOWER(street) = LOWER(?) AND number = ?`,
-        )
-        .get(resolvedUserId, delivery.zipCode, delivery.street, delivery.number);
-      if (!existingAddr) {
-        db.prepare(
-          `INSERT INTO addresses
-            (id, user_id, label, zip_code, street, number, complement, neighborhood, city, reference, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
-          `addr-${randomUUID().slice(0, 8)}`,
-          resolvedUserId,
-          `${delivery.street}, ${delivery.number}`,
-          delivery.zipCode,
-          delivery.street,
-          delivery.number,
-          delivery.complement,
-          delivery.neighborhood,
-          delivery.city,
-          delivery.reference,
-          now,
-        );
+      const { rows: addressRows } = await tx.execute({
+        sql: `SELECT id FROM addresses
+              WHERE user_id = ? AND zip_code = ? AND LOWER(street) = LOWER(?) AND number = ?`,
+        args: [resolvedUserId, delivery.zipCode, delivery.street, delivery.number],
+      });
+      if (!addressRows[0]) {
+        await tx.execute({
+          sql: `INSERT INTO addresses
+                  (id, user_id, label, zip_code, street, number, complement, neighborhood, city, reference, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            `addr-${randomUUID().slice(0, 8)}`,
+            resolvedUserId,
+            `${delivery.street}, ${delivery.number}`,
+            delivery.zipCode,
+            delivery.street,
+            delivery.number,
+            delivery.complement,
+            delivery.neighborhood,
+            delivery.city,
+            delivery.reference,
+            now,
+          ],
+        });
       }
       if (customer.phone) {
-        db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(customer.phone, resolvedUserId);
+        await tx.execute({
+          sql: 'UPDATE users SET phone = ? WHERE id = ?',
+          args: [customer.phone, resolvedUserId],
+        });
       }
     }
 
-    db.exec('COMMIT');
-
-    const createdRow = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
-    return { order: buildOrderObject(createdRow, true), status: 201 };
+    const { rows: createdRows } = await tx.execute({
+      sql: 'SELECT * FROM orders WHERE id = ?',
+      args: [orderId],
+    });
+    const order = await buildOrderObjectWith(tx, createdRows[0], true);
+    await tx.commit();
+    return { order, status: 201 };
   } catch (err) {
     try {
-      db.exec('ROLLBACK');
+      await tx.rollback();
     } catch {
       // Ignora rollback redundante
     }
     throw err;
+  } finally {
+    tx.close();
   }
 }
 
-export function getDatabaseStats() {
-  const db = getDb();
+export async function updateOrderCheckoutInfo(orderId, { preferenceId, checkoutUrl }) {
+  const db = await getDb();
+  await db.execute({
+    sql: 'UPDATE orders SET mp_preference_id = ?, checkout_url = ? WHERE id = ?',
+    args: [preferenceId ?? null, checkoutUrl ?? null, orderId],
+  });
+  return buildOrderObject(await getOrderRow(orderId), true);
+}
+
+export async function getOrderRow(orderId) {
+  const db = await getDb();
+  const { rows } = await db.execute({
+    sql: 'SELECT * FROM orders WHERE id = ?',
+    args: [orderId],
+  });
+  return rows[0] ?? null;
+}
+
+export async function markOrderPaidByMercadoPago(orderId, paymentId) {
+  const db = await getDb();
+  await db.execute({
+    sql: `UPDATE orders
+          SET payment_status = 'pago', status = 'confirmado', mp_payment_id = ?
+          WHERE id = ?`,
+    args: [String(paymentId), orderId],
+  });
+  return getOrderRow(orderId);
+}
+
+export async function cancelUnpaidOrderInDb(orderId) {
+  const db = await getDb();
+  const tx = await db.transaction('write');
+  try {
+    const { rows: orderRows } = await tx.execute({
+      sql: "SELECT * FROM orders WHERE id = ? AND payment_status != 'pago'",
+      args: [orderId],
+    });
+    const order = orderRows[0];
+    if (!order) {
+      await tx.rollback();
+      return false;
+    }
+
+    const { rows: items } = await tx.execute({
+      sql: 'SELECT product_id, quantity FROM order_items WHERE order_id = ?',
+      args: [orderId],
+    });
+    for (const item of items) {
+      await tx.execute({
+        sql: 'UPDATE products SET stock = stock + ? WHERE id = ?',
+        args: [Number(item.quantity), item.product_id],
+      });
+    }
+
+    await tx.execute({
+      sql: 'UPDATE coupons SET used_at = NULL, used_order_id = NULL WHERE used_order_id = ?',
+      args: [orderId],
+    });
+
+    if (order.reward_coupon_code) {
+      await tx.execute({
+        sql: "DELETE FROM coupons WHERE code = ? AND source = 'primeira_compra'",
+        args: [order.reward_coupon_code],
+      });
+    }
+
+    await tx.execute({
+      sql: 'DELETE FROM order_items WHERE order_id = ?',
+      args: [orderId],
+    });
+    await tx.execute({
+      sql: 'DELETE FROM orders WHERE id = ?',
+      args: [orderId],
+    });
+    await tx.commit();
+    return true;
+  } catch (err) {
+    try {
+      await tx.rollback();
+    } catch {
+      // Ignora rollback redundante
+    }
+    throw err;
+  } finally {
+    tx.close();
+  }
+}
+
+export async function getDatabaseStats() {
+  const db = await getDb();
+  const [products, users, orders, coupons] = await Promise.all([
+    db.execute('SELECT COUNT(*) AS count FROM products WHERE active = 1'),
+    db.execute('SELECT COUNT(*) AS count FROM users'),
+    db.execute('SELECT COUNT(*) AS count FROM orders'),
+    db.execute('SELECT COUNT(*) AS count FROM coupons'),
+  ]);
   return {
-    products: db.prepare('SELECT COUNT(*) AS count FROM products WHERE active = 1').get().count,
-    users: db.prepare('SELECT COUNT(*) AS count FROM users').get().count,
-    orders: db.prepare('SELECT COUNT(*) AS count FROM orders').get().count,
-    coupons: db.prepare('SELECT COUNT(*) AS count FROM coupons').get().count,
+    products: Number(products.rows[0].count),
+    users: Number(users.rows[0].count),
+    orders: Number(orders.rows[0].count),
+    coupons: Number(coupons.rows[0].count),
   };
 }

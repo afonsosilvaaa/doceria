@@ -41,8 +41,8 @@
 .bag-close {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border: 1px solid var(--border);
   border-radius: 50%;
   background: transparent;
@@ -132,6 +132,12 @@
 }
 
 .bag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin: -0.55rem -0.35rem;
+  padding: 0.35rem;
   border: 0;
   background: transparent;
   color: var(--ink-muted);
@@ -201,6 +207,11 @@
 }
 
 .coupon-applied button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  margin: -0.5rem 0;
+  padding: 0.35rem 0.25rem;
   border: 0;
   background: transparent;
   color: #24572a;
@@ -223,7 +234,8 @@
 }
 
 .coupon-chip {
-  padding: 0.3rem 0.65rem;
+  min-height: 40px;
+  padding: 0.4rem 0.75rem;
   border: 1px dashed var(--accent);
   border-radius: 999px;
   background-color: var(--surface);
@@ -235,6 +247,17 @@
 
 .coupon-chip:hover {
   background-color: var(--bg-soft);
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  .coupon-chip {
+    min-height: 44px;
+    padding-inline: 0.9rem;
+  }
+
+  .coupon-applied button {
+    min-height: 44px;
+  }
 }
 
 .bag-footer {

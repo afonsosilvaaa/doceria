@@ -1,11 +1,29 @@
 import { Router } from 'express';
-import { buildOrderObject, createOrderInDb, getDb } from '../data/database.js';
+import {
+  buildOrderObject,
+  cancelUnpaidOrderInDb,
+  createOrderInDb,
+  getDb,
+  getOrderRow,
+  markOrderPaidByMercadoPago,
+  updateOrderCheckoutInfo,
+} from '../data/database.js';
+import { requireAdmin } from '../middleware/admin.middleware.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.middleware.js';
+import { notifyNewOrder } from '../utils/email.js';
+import {
+  createMercadoPagoPreference,
+  extractMercadoPagoPaymentId,
+  fetchMercadoPagoPayment,
+  getMercadoPagoAccessToken,
+  isMercadoPagoMethod,
+  verifyMercadoPagoWebhookSignature,
+} from '../utils/mercadopago.js';
 
 const router = Router();
 
 const STORE_ADDRESS = 'Rua dos Bigodes, 248 — Centro';
-const VALID_PAYMENT_METHODS = ['pix', 'credito', 'debito', 'dinheiro'];
+const VALID_PAYMENT_METHODS = ['pix', 'mercadopago', 'pix_automatico', 'credito', 'debito', 'dinheiro'];
 
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -115,34 +133,105 @@ function parseCustomerAndDelivery(body) {
   };
 }
 
-router.get('/', (_req, res) => {
-  const db = getDb();
-  const rows = db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
-  res.json(rows.map((row) => buildOrderObject(row, false)));
+router.post('/webhook/mercadopago', async (req, res, next) => {
+  try {
+    const { type, paymentId } = extractMercadoPagoPaymentId(req);
+    if (type && type !== 'payment') {
+      return res.status(200).json({ received: true });
+    }
+    if (!paymentId) {
+      return res.status(200).json({ received: true });
+    }
+
+    if (!verifyMercadoPagoWebhookSignature(req, paymentId)) {
+      return res.status(401).json({ message: 'Assinatura do webhook inválida.' });
+    }
+
+    if (!getMercadoPagoAccessToken()) {
+      console.error('Webhook Mercado Pago recebido sem MP_ACCESS_TOKEN configurado.');
+      return res.status(503).json({ message: 'Integração Mercado Pago não configurada.' });
+    }
+
+    const payment = await fetchMercadoPagoPayment(paymentId);
+    if (String(payment.id) !== String(paymentId)) {
+      console.warn(`Webhook Mercado Pago: pagamento ${paymentId} divergente da consulta.`);
+      return res.status(200).json({ received: true });
+    }
+
+    const orderId = payment.external_reference ? String(payment.external_reference) : '';
+    if (!orderId) {
+      return res.status(200).json({ received: true });
+    }
+
+    const orderRow = await getOrderRow(orderId);
+    if (!orderRow) {
+      return res.status(200).json({ received: true });
+    }
+
+    if (!isMercadoPagoMethod(orderRow.payment_method)) {
+      return res.status(200).json({ received: true });
+    }
+
+    const transactionAmount = Number(payment.transaction_amount);
+    const expectedAmount = Number(orderRow.total);
+    if (
+      !Number.isFinite(transactionAmount) ||
+      Math.abs(transactionAmount - expectedAmount) > 0.01
+    ) {
+      console.warn(`Webhook Mercado Pago: valor divergente para o pedido ${orderId}.`);
+      return res.status(200).json({ received: true });
+    }
+
+    if (payment.currency_id && payment.currency_id !== 'BRL') {
+      console.warn(`Webhook Mercado Pago: moeda divergente para o pedido ${orderId}.`);
+      return res.status(200).json({ received: true });
+    }
+
+    if (payment.status !== 'approved') {
+      return res.status(200).json({ received: true, paymentStatus: payment.status });
+    }
+
+    if (orderRow.payment_status !== 'pago') {
+      await markOrderPaidByMercadoPago(orderId, payment.id);
+    }
+
+    return res.status(200).json({ received: true, orderId, status: 'approved' });
+  } catch (err) {
+    return next(err);
+  }
 });
 
-router.get('/mine', requireAuth, (req, res) => {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT * FROM orders
-       WHERE user_id = ? OR LOWER(customer_email) = ?
-       ORDER BY created_at DESC`,
-    )
-    .all(req.user.id, String(req.user.email).toLowerCase());
-  res.json(rows.map((row) => buildOrderObject(row, true)));
+router.get('/', async (_req, res) => {
+  const db = await getDb();
+  const { rows } = await db.execute('SELECT * FROM orders ORDER BY created_at DESC');
+  res.json(await Promise.all(rows.map((row) => buildOrderObject(row, false))));
 });
 
-router.get('/:id', (req, res) => {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+router.get('/mine', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const { rows } = await db.execute({
+    sql: `SELECT * FROM orders
+          WHERE user_id = ? OR LOWER(customer_email) = ?
+          ORDER BY created_at DESC`,
+    args: [req.user.id, String(req.user.email).toLowerCase()],
+  });
+  res.json(await Promise.all(rows.map((row) => buildOrderObject(row, true))));
+});
+
+router.get('/:id', async (req, res) => {
+  const db = await getDb();
+  const { rows } = await db.execute({
+    sql: 'SELECT * FROM orders WHERE id = ?',
+    args: [req.params.id],
+  });
+  const row = rows[0];
   if (!row) {
     return res.status(404).json({ message: 'Pedido não encontrado.' });
   }
-  return res.json(buildOrderObject(row, true));
+  return res.json(await buildOrderObject(row, true));
 });
 
-router.post('/', optionalAuth, (req, res) => {
+router.post('/', optionalAuth, async (req, res) => {
   const { items, couponCode } = req.body ?? {};
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ message: 'A sacola está vazia.' });
@@ -153,7 +242,11 @@ router.post('/', optionalAuth, (req, res) => {
     return res.status(400).json({ message: details.error });
   }
 
-  const result = createOrderInDb({
+  if (isMercadoPagoMethod(details.payment.method) && !getMercadoPagoAccessToken()) {
+    return res.status(503).json({ message: 'Pagamento online indisponível no momento.' });
+  }
+
+  const result = await createOrderInDb({
     items,
     couponCode,
     customer: details.customer,
@@ -165,12 +258,44 @@ router.post('/', optionalAuth, (req, res) => {
   if (result.error) {
     return res.status(result.status ?? 400).json({ message: result.error });
   }
-  return res.status(201).json(result.order);
+
+  let order = result.order;
+  if (isMercadoPagoMethod(order.payment.method)) {
+    try {
+      const preference = await createMercadoPagoPreference(order, req);
+      order = await updateOrderCheckoutInfo(order.id, {
+        preferenceId: preference.preferenceId,
+        checkoutUrl: preference.checkoutUrl,
+      });
+    } catch (err) {
+      console.error(`Falha ao iniciar pagamento Mercado Pago do pedido ${order.id}:`, err?.message ?? err);
+      try {
+        await cancelUnpaidOrderInDb(order.id);
+      } catch (cancelErr) {
+        console.error(`Falha ao cancelar pedido ${order.id} após erro no Mercado Pago:`, cancelErr?.message ?? cancelErr);
+      }
+      return res.status(502).json({
+        message: 'Não foi possível iniciar o pagamento no Mercado Pago. Tente novamente.',
+      });
+    }
+  }
+
+  try {
+    await notifyNewOrder(order);
+  } catch (err) {
+    console.error('Falha inesperada ao notificar novo pedido por e-mail:', err?.message ?? err);
+  }
+
+  return res.status(201).json(order);
 });
 
-router.patch('/:id/confirm-pix', (req, res) => {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+router.patch('/:id/confirm-pix', requireAdmin, async (req, res) => {
+  const db = await getDb();
+  const { rows } = await db.execute({
+    sql: 'SELECT * FROM orders WHERE id = ?',
+    args: [req.params.id],
+  });
+  const row = rows[0];
   if (!row) {
     return res.status(404).json({ message: 'Pedido não encontrado.' });
   }
@@ -178,12 +303,16 @@ router.patch('/:id/confirm-pix', (req, res) => {
     return res.status(400).json({ message: 'Este pedido não utiliza pagamento via Pix.' });
   }
 
-  db.prepare(
-    "UPDATE orders SET payment_status = 'pago', status = 'confirmado' WHERE id = ?",
-  ).run(row.id);
+  await db.execute({
+    sql: "UPDATE orders SET payment_status = 'pago', status = 'confirmado' WHERE id = ?",
+    args: [row.id],
+  });
 
-  const updated = db.prepare('SELECT * FROM orders WHERE id = ?').get(row.id);
-  return res.json(buildOrderObject(updated, true));
+  const { rows: updatedRows } = await db.execute({
+    sql: 'SELECT * FROM orders WHERE id = ?',
+    args: [row.id],
+  });
+  return res.json(await buildOrderObject(updatedRows[0], true));
 });
 
 export default router;
