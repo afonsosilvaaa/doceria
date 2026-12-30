@@ -149,6 +149,8 @@
                   <strong>Pagamento via Pix — {{ cart.formatPrice(order.total) }}</strong>
                   @if (order.payment?.status === 'pago') {
                     <span class="status-pill paid">Pagamento confirmado</span>
+                  } @else if (order.payment?.status === 'pagamento_informado') {
+                    <span class="status-pill informed">Pagamento informado</span>
                   } @else {
                     <span class="status-pill waiting">Aguardando pagamento</span>
                   }
@@ -174,10 +176,32 @@
                     {{ pixCopied() ? 'Chave copiada!' : 'Copiar chave' }}
                   </button>
                 </div>
-                @if (order.payment?.status !== 'pago') {
-                  <p class="pix-note">
-                    O pagamento será confirmado pela loja após a conferência do Pix.
+                @if (order.payment?.status === 'pago') {
+                  <p class="pix-note pix-paid-note">
+                    Pagamento confirmado pela loja. Obrigada!
                   </p>
+                } @else if (order.payment?.status === 'pagamento_informado') {
+                  <p class="pix-note pix-informed-note">
+                    Avisamos a loja que você já fez o Pix. Aguarde a confirmação do pagamento.
+                  </p>
+                } @else {
+                  <p class="pix-note">
+                    Depois de pagar, toque em “Já fiz o Pix” para avisar a loja. A confirmação ainda
+                    será feita manualmente pela loja após a conferência do Pix.
+                  </p>
+                  <div class="pix-notify">
+                    <button
+                      type="button"
+                      class="btn btn-primary pix-copy-btn"
+                      [disabled]="notifyingPix()"
+                      (click)="notifyPixPayment()"
+                    >
+                      {{ notifyingPix() ? 'Avisando a loja...' : 'Já fiz o Pix — avisar a loja' }}
+                    </button>
+                    @if (pixNotifyError()) {
+                      <p class="form-error" role="alert">{{ pixNotifyError() }}</p>
+                    }
+                  </div>
                 }
               </div>
             </div>

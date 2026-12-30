@@ -45,6 +45,13 @@
       </div>
     }
 
+    @if (pixActionError()) {
+      <p class="form-error orders-feedback" role="alert">{{ pixActionError() }}</p>
+    }
+    @if (pixActionMessage()) {
+      <p class="orders-feedback orders-feedback-ok" role="status">{{ pixActionMessage() }}</p>
+    }
+
     @if (loading()) {
       <div class="contact-card orders-empty">
         <p>Carregando seus pedidos...</p>
@@ -70,7 +77,8 @@
               <span
                 class="status-pill"
                 [class.paid]="order.payment?.status === 'pago' || order.status === 'confirmado'"
-                [class.waiting]="order.payment?.status !== 'pago' && order.status !== 'confirmado'"
+                [class.informed]="order.payment?.status === 'pagamento_informado' && order.status !== 'confirmado'"
+                [class.waiting]="order.payment?.status !== 'pago' && order.payment?.status !== 'pagamento_informado' && order.status !== 'confirmado'"
               >
                 {{ statusLabel(order) }}
               </span>
@@ -121,7 +129,25 @@
                 >
                   {{ expandedPixId() === order.id ? 'Ocultar Pix' : 'Ver código / QR Pix' }}
                 </button>
+                @if (order.payment?.status === 'aguardando_pagamento') {
+                  <button
+                    type="button"
+                    class="btn btn-primary small-btn"
+                    [disabled]="notifyingPixId() === order.id"
+                    (click)="notifyPix(order)"
+                  >
+                    {{ notifyingPixId() === order.id ? 'Avisando...' : 'Já fiz o Pix' }}
+                  </button>
+                }
               </div>
+
+              @if (order.payment?.status === 'pagamento_informado') {
+                <p class="pix-informed-note">
+                  Você avisou a loja que já fez o Pix. Aguardando a confirmação do pagamento.
+                </p>
+              } @else if (order.payment?.status === 'pago' || order.status === 'confirmado') {
+                <p class="pix-paid-note">Pagamento Pix confirmado pela loja.</p>
+              }
 
               @if (expandedPixId() === order.id) {
                 <div class="pix-panel" [class.no-qr]="!safeQr(order)">

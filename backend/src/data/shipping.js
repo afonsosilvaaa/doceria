@@ -1,11 +1,13 @@
-// Tabela de frete por bairro (valores em reais). Edite aqui para ajustar a taxa.
-export const DELIVERY_FEES_BY_NEIGHBORHOOD = {
-  'passagem de areia': 5,
-  'cohabinal': 8,
-  'nova esperança': 9,
-};
+// Valores iniciais da tabela de frete por bairro (em reais).
+// Depois da primeira inicialização, a tabela fica salva no banco e pode ser
+// editada pelo painel da loja em /admin.
+export const DEFAULT_DELIVERY_FEES = [
+  { neighborhood: 'Passagem de Areia', fee: 5 },
+  { neighborhood: 'Cohabinal', fee: 8 },
+  { neighborhood: 'Nova Esperança', fee: 9 },
+];
 
-// Taxa usada para bairros que ainda não estejam na tabela acima.
+// Taxa inicial usada para bairros que não estejam na tabela.
 export const DEFAULT_DELIVERY_FEE = 5;
 
 export function normalizeNeighborhood(value) {
@@ -17,17 +19,14 @@ export function normalizeNeighborhood(value) {
     .replace(/\s+/g, ' ');
 }
 
-const NORMALIZED_DELIVERY_FEES = Object.fromEntries(
-  Object.entries(DELIVERY_FEES_BY_NEIGHBORHOOD).map(([neighborhood, fee]) => [
+// Mantido para compatibilidade com importações antigas.
+export const DELIVERY_FEES_BY_NEIGHBORHOOD = Object.fromEntries(
+  DEFAULT_DELIVERY_FEES.map(({ neighborhood, fee }) => [
     normalizeNeighborhood(neighborhood),
     Number(fee),
   ]),
 );
 
-export function getDeliveryFee(neighborhood) {
-  const key = normalizeNeighborhood(neighborhood);
-  if (key && Object.hasOwn(NORMALIZED_DELIVERY_FEES, key)) {
-    return NORMALIZED_DELIVERY_FEES[key];
-  }
+export function getDefaultDeliveryFeeStatic() {
   return Number(DEFAULT_DELIVERY_FEE);
 }

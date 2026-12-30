@@ -1,0 +1,351 @@
+<section class="admin-section">
+  <div class="container">
+    @if (!authenticated()) {
+      <div class="contact-card admin-login">
+        <span class="section-eyebrow">Área da loja</span>
+        <h1>Painel da loja</h1>
+        <p>
+          Informe o token administrativo configurado no backend (<code>ADMIN_TOKEN</code>) para ver
+          os pedidos, confirmar pagamentos via Pix e editar a tabela de taxas de entrega.
+        </p>
+
+        <form class="admin-login-form" (ngSubmit)="login()" novalidate>
+          <label class="field">
+            <span>Token administrativo</span>
+            <input
+              type="password"
+              name="adminToken"
+              autocomplete="current-password"
+              placeholder="Digite o ADMIN_TOKEN"
+              [ngModel]="tokenInput()"
+              (ngModelChange)="tokenInput.set($event)"
+            />
+          </label>
+          @if (error()) {
+            <p class="form-error" role="alert">{{ error() }}</p>
+          }
+          <button type="submit" class="btn btn-primary" [disabled]="loading()">
+            {{ loading() ? 'Verificando...' : 'Acessar painel' }}
+          </button>
+        </form>
+      </div>
+    } @else {
+      <div class="admin-top">
+        <div>
+          <span class="section-eyebrow">Área da loja</span>
+          <h1>Painel da loja</h1>
+          <p>
+            Confirme os pagamentos Pix depois de conferir o comprovante ou o extrato e mantenha a
+            tabela de taxas de entrega atualizada.
+          </p>
+        </div>
+        <div class="admin-top-actions">
+          <button
+            type="button"
+            class="btn btn-outline"
+            [disabled]="loading() || loadingFees()"
+            (click)="refreshDashboard()"
+          >
+            {{ loading() || loadingFees() ? 'Atualizando...' : 'Atualizar painel' }}
+          </button>
+          <button type="button" class="btn btn-outline" (click)="logout()">Sair</button>
+        </div>
+      </div>
+
+      @if (error()) {
+        <p class="form-error admin-feedback" role="alert">{{ error() }}</p>
+      }
+      @if (actionMessage()) {
+        <p class="admin-feedback admin-feedback-ok" role="status">{{ actionMessage() }}</p>
+      }
+
+      <section class="admin-block">
+        <div class="admin-block-head">
+          <h2>Pix aguardando confirmação</h2>
+          <span class="status-pill waiting">
+            {{ pendingPix().length }} {{ pendingPix().length === 1 ? 'pedido' : 'pedidos' }}
+          </span>
+        </div>
+
+        @if (loading() && orders().length === 0) {
+          <div class="contact-card admin-empty">
+            <p>Carregando pedidos...</p>
+          </div>
+        } @else if (pendingPix().length === 0) {
+          <div class="contact-card admin-empty">
+            <p>Nenhum Pix aguardando confirmação no momento.</p>
+          </div>
+        } @else {
+          <div class="admin-orders">
+            @for (order of pendingPix(); track order.id) {
+              <article
+                class="contact-card admin-order-card"
+                [class.informed]="order.payment?.status === 'pagamento_informado'"
+              >
+                <div class="admin-order-head">
+                  <div>
+                    <strong>Pedido {{ order.id }}</strong>
+                    <span class="admin-order-date">{{ formatDate(order.createdAt) }}</span>
+                  </div>
+                  @if (order.payment?.status === 'pagamento_informado') {
+                    <span class="status-pill informed">Pagamento informado</span>
+                  } @else {
+                    <span class="status-pill waiting">Aguardando pagamento</span>
+                  }
+                </div>
+
+                <div class="admin-order-grid">
+                  <div class="admin-info-block">
+                    <h3>Cliente</h3>
+                    <p><strong>{{ order.customer?.name }}</strong></p>
+                    <p>{{ order.customer?.email }}</p>
+                    <p>{{ order.customer?.phone }}</p>
+                  </div>
+                  <div class="admin-info-block">
+                    <h3>{{ order.delivery?.mode === 'retirada' ? 'Retirada' : 'Entrega' }}</h3>
+                    <p>{{ formatDelivery(order) }}</p>
+                  </div>
+                  <div class="admin-info-block">
+                    <h3>Pagamento</h3>
+                    <p>Pix direto · <strong>{{ cart.formatPrice(order.total) }}</strong></p>
+                    @if (order.pix?.txid) {
+                      <p>TXID: <code>{{ order.pix?.txid }}</code></p>
+                    }
+                  </div>
+                </div>
+
+                @if (order.items && order.items.length > 0) {
+                  <ul class="admin-items">
+                    @for (item of order.items; track item.productId) {
+                      <li>
+                        <span>{{ item.quantity }}× {{ item.title }}</span>
+                        <strong>{{ cart.formatPrice(item.lineTotal) }}</strong>
+                      </li>
+                    }
+                  </ul>
+                }
+
+                <div class="admin-order-foot">
+                  <p class="admin-hint">
+                    @if (order.payment?.status === 'pagamento_informado') {
+                      O cliente avisou que já fez o Pix. Confira o pagamento antes de confirmar.
+                    } @else {
+                      O cliente ainda não avisou que pagou. Confira o extrato antes de confirmar.
+                    }
+                  </p>
+                  <button
+                    type="button"
+                    class="btn btn-primary"
+                    [disabled]="confirmingId() === order.id"
+                    (click)="confirmPix(order)"
+                  >
+                    {{ confirmingId() === order.id ? 'Confirmando...' : 'Confirmar pagamento Pix' }}
+                  </button>
+                </div>
+              </article>
+            }
+          </div>
+        }
+      </section>
+
+      <section class="admin-block">
+        <div class="admin-block-head">
+          <h2>Tabela de taxas de entrega</h2>
+          <span class="status-pill">
+            {{ deliveryFees().length }} {{ deliveryFees().length === 1 ? 'bairro' : 'bairros' }}
+          </span>
+        </div>
+
+        <div class="contact-card fee-card">
+          <div class="fee-default-row">
+            <div>
+              <strong>Taxa padrão</strong>
+              <p>Usada para bairros que ainda não estão cadastrados na tabela abaixo.</p>
+            </div>
+            <div class="fee-default-edit">
+              <label class="fee-input-wrap">
+                <span>R$</span>
+                <input
+                  type="text"
+                  name="defaultFee"
+                  inputmode="decimal"
+                  aria-label="Taxa padrão de entrega"
+                  [ngModel]="defaultFeeInput()"
+                  (ngModelChange)="defaultFeeInput.set($event)"
+                />
+              </label>
+              <button
+                type="button"
+                class="btn btn-outline small-btn"
+                [disabled]="savingFee()"
+                (click)="saveDefaultFee()"
+              >
+                Salvar taxa padrão
+              </button>
+            </div>
+          </div>
+
+          @if (feeError()) {
+            <p class="form-error" role="alert">{{ feeError() }}</p>
+          }
+          @if (feeMessage()) {
+            <p class="admin-feedback-ok fee-feedback" role="status">{{ feeMessage() }}</p>
+          }
+
+          <div class="fee-add-row">
+            <label class="field">
+              <span>Adicionar bairro</span>
+              <input
+                type="text"
+                name="newNeighborhood"
+                placeholder="Ex: Centro"
+                [ngModel]="newNeighborhood()"
+                (ngModelChange)="newNeighborhood.set($event)"
+              />
+            </label>
+            <label class="field fee-field">
+              <span>Taxa (R$)</span>
+              <input
+                type="text"
+                name="newFee"
+                inputmode="decimal"
+                placeholder="Ex: 8,50"
+                [ngModel]="newFee()"
+                (ngModelChange)="newFee.set($event)"
+              />
+            </label>
+            <button
+              type="button"
+              class="btn btn-primary fee-add-btn"
+              [disabled]="savingFee()"
+              (click)="addDeliveryFee()"
+            >
+              {{ savingFee() ? 'Salvando...' : '+ Adicionar bairro' }}
+            </button>
+          </div>
+
+          @if (loadingFees() && deliveryFees().length === 0) {
+            <div class="admin-empty fee-empty">
+              <p>Carregando tabela de taxas...</p>
+            </div>
+          } @else if (deliveryFees().length === 0) {
+            <div class="admin-empty fee-empty">
+              <p>Nenhum bairro cadastrado. Todos usam a taxa padrão.</p>
+            </div>
+          } @else {
+            <ul class="fee-list">
+              @for (fee of deliveryFees(); track fee.id) {
+                <li class="fee-row" [class.editing]="editingFeeId() === fee.id">
+                  @if (editingFeeId() === fee.id) {
+                    <label class="field">
+                      <span>Bairro</span>
+                      <input
+                        type="text"
+                        name="editNeighborhood"
+                        [ngModel]="editNeighborhood()"
+                        (ngModelChange)="editNeighborhood.set($event)"
+                      />
+                    </label>
+                    <label class="field fee-field">
+                      <span>Taxa (R$)</span>
+                      <input
+                        type="text"
+                        inputmode="decimal"
+                        name="editFee"
+                        [ngModel]="editFee()"
+                        (ngModelChange)="editFee.set($event)"
+                      />
+                    </label>
+                    <div class="fee-actions">
+                      <button
+                        type="button"
+                        class="btn btn-primary small-btn"
+                        [disabled]="savingFee()"
+                        (click)="saveEditFee(fee.id)"
+                      >
+                        Salvar
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-outline small-btn"
+                        [disabled]="savingFee()"
+                        (click)="cancelEditFee()"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  } @else {
+                    <div class="fee-info">
+                      <strong>{{ fee.neighborhood }}</strong>
+                      <span>{{ cart.formatPrice(fee.fee) }}</span>
+                    </div>
+                    <div class="fee-actions">
+                      <button
+                        type="button"
+                        class="btn btn-outline small-btn"
+                        [disabled]="savingFee()"
+                        (click)="startEditFee(fee)"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-outline small-btn fee-remove"
+                        [disabled]="savingFee()"
+                        (click)="removeDeliveryFee(fee)"
+                      >
+                        Remover
+                      </button>
+                    </div>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      </section>
+
+      <section class="admin-block">
+        <div class="admin-block-head">
+          <h2>Histórico de pedidos</h2>
+          <span class="status-pill">
+            {{ otherOrders().length }} {{ otherOrders().length === 1 ? 'pedido' : 'pedidos' }}
+          </span>
+        </div>
+
+        @if (otherOrders().length === 0) {
+          <div class="contact-card admin-empty">
+            <p>Nenhum outro pedido registrado ainda.</p>
+          </div>
+        } @else {
+          <div class="contact-card admin-history">
+            <ul class="admin-history-list">
+              @for (order of otherOrders(); track order.id) {
+                <li>
+                  <div>
+                    <strong>Pedido {{ order.id }}</strong>
+                    <span>
+                      {{ formatDate(order.createdAt) }} · {{ order.customer?.name }}
+                    </span>
+                  </div>
+                  <div class="admin-history-meta">
+                    <span>
+                      {{ order.payment ? paymentLabels[order.payment.method] : 'Pagamento' }} ·
+                      <strong>{{ cart.formatPrice(order.total) }}</strong>
+                    </span>
+                    <span
+                      class="status-pill"
+                      [class.paid]="order.payment?.status === 'pago' || order.status === 'confirmado'"
+                    >
+                      {{ statusLabel(order) }}
+                    </span>
+                  </div>
+                </li>
+              }
+            </ul>
+          </div>
+        }
+      </section>
+    }
+  </div>
+</section>

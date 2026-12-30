@@ -6,6 +6,7 @@ import {
   getDb,
   getOrderRow,
   markOrderPaidByMercadoPago,
+  markOrderPixPaymentInformed,
   updateOrderCheckoutInfo,
 } from '../data/database.js';
 import { requireAdmin } from '../middleware/admin.middleware.js';
@@ -218,6 +219,12 @@ router.get('/mine', requireAuth, async (req, res) => {
   res.json(await Promise.all(rows.map((row) => buildOrderObject(row, true))));
 });
 
+router.get('/admin', requireAdmin, async (_req, res) => {
+  const db = await getDb();
+  const { rows } = await db.execute('SELECT * FROM orders ORDER BY created_at DESC');
+  res.json(await Promise.all(rows.map((row) => buildOrderObject(row, false))));
+});
+
 router.get('/:id', async (req, res) => {
   const db = await getDb();
   const { rows } = await db.execute({
@@ -287,6 +294,36 @@ router.post('/', optionalAuth, async (req, res) => {
   }
 
   return res.status(201).json(order);
+});
+
+router.patch('/:id/notify-pix', async (req, res, next) => {
+  try {
+    const row = await getOrderRow(req.params.id);
+    if (!row) {
+      return res.status(404).json({ message: 'Pedido não encontrado.' });
+    }
+    if (row.payment_method !== 'pix') {
+      return res.status(400).json({ message: 'Este pedido não utiliza pagamento via Pix.' });
+    }
+
+    const providedEmail = sanitizeText(req.body?.email).toLowerCase();
+    if (
+      providedEmail &&
+      row.customer_email &&
+      providedEmail !== String(row.customer_email).toLowerCase()
+    ) {
+      return res.status(403).json({ message: 'Não foi possível localizar este pedido para este e-mail.' });
+    }
+
+    if (row.payment_status === 'pago' || row.payment_status === 'pagamento_informado') {
+      return res.json(await buildOrderObject(row, true));
+    }
+
+    const updatedRow = await markOrderPixPaymentInformed(row.id);
+    return res.json(await buildOrderObject(updatedRow ?? row, true));
+  } catch (err) {
+    return next(err);
+  }
 });
 
 router.patch('/:id/confirm-pix', requireAdmin, async (req, res) => {

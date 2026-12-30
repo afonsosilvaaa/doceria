@@ -4,7 +4,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@libsql/client';
 import { COUPONS, DONATION_RATE, PRODUCTS } from './catalog.js';
-import { getDeliveryFee } from './shipping.js';
+import {
+  DEFAULT_DELIVERY_FEE,
+  DEFAULT_DELIVERY_FEES,
+  normalizeNeighborhood,
+} from './shipping.js';
 import { generatePixPayload, getPixKey } from '../utils/pix.js';
 import { generateQrSvg } from '../utils/qr.js';
 
@@ -147,6 +151,19 @@ async function initSchema(db) {
       FOREIGN KEY (product_id) REFERENCES products(id)
     );
 
+    CREATE TABLE IF NOT EXISTS delivery_fees (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      neighborhood TEXT NOT NULL,
+      normalized_neighborhood TEXT NOT NULL UNIQUE,
+      fee REAL NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id);
     CREATE INDEX IF NOT EXISTS idx_orders_customer_email ON orders(customer_email);
     CREATE INDEX IF NOT EXISTS idx_coupons_owner_email ON coupons(owner_email);
@@ -214,6 +231,44 @@ async function seedDefaults(db) {
         VALUES (?, ?, ?, ?, ?, NULL, NULL, 0, 'promo', ?)
       `,
       args: [c.code, c.description, c.type, c.value, c.minSubtotal ?? 0, now],
+    });
+  }
+
+  const deliverySeed = await db.execute({
+    sql: "SELECT value FROM settings WHERE key = 'delivery_fees_seeded'",
+    args: [],
+  });
+  if (!deliverySeed.rows[0]) {
+    for (const entry of DEFAULT_DELIVERY_FEES) {
+      statements.push({
+        sql: `
+          INSERT OR IGNORE INTO delivery_fees
+            (neighborhood, normalized_neighborhood, fee, updated_at)
+          VALUES (?, ?, ?, ?)
+        `,
+        args: [
+          entry.neighborhood,
+          normalizeNeighborhood(entry.neighborhood),
+          Number(entry.fee),
+          now,
+        ],
+      });
+    }
+
+    statements.push({
+      sql: `
+        INSERT OR IGNORE INTO settings (key, value)
+        VALUES ('default_delivery_fee', ?)
+      `,
+      args: [String(Number(DEFAULT_DELIVERY_FEE))],
+    });
+
+    statements.push({
+      sql: `
+        INSERT OR IGNORE INTO settings (key, value)
+        VALUES ('delivery_fees_seeded', '1')
+      `,
+      args: [],
     });
   }
 
@@ -357,6 +412,164 @@ export function mapCouponRow(row) {
     source: row.source,
     usedAt: row.used_at ?? null,
   };
+}
+
+export function mapDeliveryFeeRow(row) {
+  return {
+    id: Number(row.id),
+    neighborhood: row.neighborhood,
+    normalizedNeighborhood: row.normalized_neighborhood,
+    fee: Number(row.fee),
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function getDefaultDeliveryFee() {
+  const db = await getDb();
+  const { rows } = await db.execute({
+    sql: "SELECT value FROM settings WHERE key = 'default_delivery_fee'",
+    args: [],
+  });
+  const parsed = rows[0] ? Number(rows[0].value) : Number(DEFAULT_DELIVERY_FEE);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : Number(DEFAULT_DELIVERY_FEE);
+}
+
+export async function listDeliveryFees() {
+  const db = await getDb();
+  const { rows } = await db.execute(
+    'SELECT * FROM delivery_fees ORDER BY neighborhood COLLATE NOCASE ASC',
+  );
+  return rows.map(mapDeliveryFeeRow);
+}
+
+export async function getDeliverySettings() {
+  const [defaultFee, fees] = await Promise.all([
+    getDefaultDeliveryFee(),
+    listDeliveryFees(),
+  ]);
+  return { defaultFee, fees };
+}
+
+export async function getDeliveryFeeFromDb(neighborhood, executor = null) {
+  const db = executor ?? (await getDb());
+  const key = normalizeNeighborhood(neighborhood);
+  if (key) {
+    const { rows } = await db.execute({
+      sql: 'SELECT fee FROM delivery_fees WHERE normalized_neighborhood = ?',
+      args: [key],
+    });
+    if (rows[0]) return Number(rows[0].fee);
+  }
+
+  const { rows } = await db.execute({
+    sql: "SELECT value FROM settings WHERE key = 'default_delivery_fee'",
+    args: [],
+  });
+  const parsed = rows[0] ? Number(rows[0].value) : Number(DEFAULT_DELIVERY_FEE);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : Number(DEFAULT_DELIVERY_FEE);
+}
+
+async function getDeliveryFeeRowById(id) {
+  const db = await getDb();
+  const { rows } = await db.execute({
+    sql: 'SELECT * FROM delivery_fees WHERE id = ?',
+    args: [id],
+  });
+  return rows[0] ? mapDeliveryFeeRow(rows[0]) : null;
+}
+
+export async function createDeliveryFee({ neighborhood, fee }) {
+  const db = await getDb();
+  const cleanNeighborhood = String(neighborhood ?? '').trim().replace(/\s+/g, ' ');
+  const normalized = normalizeNeighborhood(cleanNeighborhood);
+  if (!normalized) {
+    return { error: 'Informe o nome do bairro.', status: 400 };
+  }
+
+  const existing = await db.execute({
+    sql: 'SELECT id FROM delivery_fees WHERE normalized_neighborhood = ?',
+    args: [normalized],
+  });
+  if (existing.rows[0]) {
+    return { error: 'Este bairro já está cadastrado na tabela.', status: 409 };
+  }
+
+  const now = new Date().toISOString();
+  try {
+    const result = await db.execute({
+      sql: `INSERT INTO delivery_fees (neighborhood, normalized_neighborhood, fee, updated_at)
+            VALUES (?, ?, ?, ?)`,
+      args: [cleanNeighborhood, normalized, Number(fee), now],
+    });
+    const created = await getDeliveryFeeRowById(Number(result.lastInsertRowid));
+    return { fee: created };
+  } catch (err) {
+    if (String(err?.message ?? '').includes('UNIQUE')) {
+      return { error: 'Este bairro já está cadastrado na tabela.', status: 409 };
+    }
+    throw err;
+  }
+}
+
+export async function updateDeliveryFee(id, { neighborhood, fee }) {
+  const db = await getDb();
+  const existing = await getDeliveryFeeRowById(id);
+  if (!existing) {
+    return { error: 'Bairro não encontrado na tabela.', status: 404 };
+  }
+
+  const cleanNeighborhood = String(neighborhood ?? '').trim().replace(/\s+/g, ' ');
+  const normalized = normalizeNeighborhood(cleanNeighborhood);
+  if (!normalized) {
+    return { error: 'Informe o nome do bairro.', status: 400 };
+  }
+
+  const duplicate = await db.execute({
+    sql: 'SELECT id FROM delivery_fees WHERE normalized_neighborhood = ? AND id != ?',
+    args: [normalized, id],
+  });
+  if (duplicate.rows[0]) {
+    return { error: 'Já existe outro bairro com este nome na tabela.', status: 409 };
+  }
+
+  const now = new Date().toISOString();
+  try {
+    await db.execute({
+      sql: `UPDATE delivery_fees
+            SET neighborhood = ?, normalized_neighborhood = ?, fee = ?, updated_at = ?
+            WHERE id = ?`,
+      args: [cleanNeighborhood, normalized, Number(fee), now, id],
+    });
+    return { fee: await getDeliveryFeeRowById(id) };
+  } catch (err) {
+    if (String(err?.message ?? '').includes('UNIQUE')) {
+      return { error: 'Já existe outro bairro com este nome na tabela.', status: 409 };
+    }
+    throw err;
+  }
+}
+
+export async function deleteDeliveryFee(id) {
+  const db = await getDb();
+  const result = await db.execute({
+    sql: 'DELETE FROM delivery_fees WHERE id = ?',
+    args: [id],
+  });
+  if (Number(result.rowsAffected ?? 0) === 0) {
+    return { error: 'Bairro não encontrado na tabela.', status: 404 };
+  }
+  return { deleted: true };
+}
+
+export async function updateDefaultDeliveryFee(fee) {
+  const db = await getDb();
+  await db.execute({
+    sql: `INSERT INTO settings (key, value)
+          VALUES ('default_delivery_fee', ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    args: [String(Number(fee))],
+  });
+  return Number(fee);
 }
 
 export function mapAddressRow(row) {
@@ -624,7 +837,9 @@ export async function createOrderInDb({ items, couponCode, customer, delivery, p
 
     const goodsTotal = Number(Math.max(0, subtotal - discount).toFixed(2));
     const deliveryFee =
-      delivery.mode === 'entrega' ? getDeliveryFee(delivery.neighborhood) : 0;
+      delivery.mode === 'entrega'
+        ? await getDeliveryFeeFromDb(delivery.neighborhood, tx)
+        : 0;
     const total = Number((goodsTotal + deliveryFee).toFixed(2));
     const donatedAmount = Number((goodsTotal * DONATION_RATE).toFixed(2));
 
@@ -828,6 +1043,17 @@ export async function markOrderPaidByMercadoPago(orderId, paymentId) {
           SET payment_status = 'pago', status = 'confirmado', mp_payment_id = ?
           WHERE id = ?`,
     args: [String(paymentId), orderId],
+  });
+  return getOrderRow(orderId);
+}
+
+export async function markOrderPixPaymentInformed(orderId) {
+  const db = await getDb();
+  await db.execute({
+    sql: `UPDATE orders
+          SET payment_status = 'pagamento_informado'
+          WHERE id = ? AND payment_method = 'pix' AND payment_status = 'aguardando_pagamento'`,
+    args: [orderId],
   });
   return getOrderRow(orderId);
 }

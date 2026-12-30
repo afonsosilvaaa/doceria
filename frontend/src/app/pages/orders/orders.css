@@ -88,3 +88,32 @@
   padding: 0.5rem 0.95rem;
   font-size: 0.84rem;
 }
+.orders-feedback {
+  margin-bottom: 1rem;
+}
+.orders-feedback-ok {
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background-color: #e6f5ea;
+  color: #1c5e34;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.pix-informed-note {
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius-sm);
+  background-color: #e8f1fb;
+  border: 1px solid #bfd6ee;
+  color: #1d4e89;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.pix-paid-note {
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius-sm);
+  background-color: #e6f5ea;
+  border: 1px solid #b9dfc4;
+  color: #1c5e34;
+  font-size: 0.86rem;
+  font-weight: 600;
+}

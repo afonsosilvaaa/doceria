@@ -495,6 +495,21 @@ textarea {
   color: #8a5600;
 }
 
+.status-pill.informed {
+  background-color: #e8f1fb;
+  color: #1d4e89;
+}
+
+.pix-note.pix-informed-note {
+  color: #1d4e89;
+  font-weight: 600;
+}
+
+.pix-note.pix-paid-note {
+  color: #1c5e34;
+  font-weight: 600;
+}
+
 @media (max-width: 600px), (pointer: coarse) {
   .qty-control button {
     width: 44px;

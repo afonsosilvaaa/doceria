@@ -65,6 +65,8 @@ export class Checkout {
   protected readonly pixCopied = signal(false);
   protected readonly pixCodeCopied = signal(false);
   protected readonly rewardCopied = signal(false);
+  protected readonly notifyingPix = signal(false);
+  protected readonly pixNotifyError = signal('');
   protected readonly couponInput = signal('');
   protected readonly deliveryFee = signal(0);
   private feeRequestId = 0;
@@ -376,6 +378,20 @@ export class Checkout {
     if (code) {
       await this.copyText(code, this.rewardCopied);
     }
+  }
+
+  protected async notifyPixPayment(): Promise<void> {
+    const order = this.confirmedOrder();
+    if (!order || this.notifyingPix()) return;
+    this.notifyingPix.set(true);
+    this.pixNotifyError.set('');
+    const result = await this.cart.notifyPixPayment(order);
+    this.notifyingPix.set(false);
+    if (!result.ok || !result.order) {
+      this.pixNotifyError.set(result.message ?? 'Não foi possível avisar a loja agora.');
+      return;
+    }
+    this.confirmedOrder.set(result.order);
   }
 
   private async copyText(value: string, flag: { set(v: boolean): void }): Promise<void> {

@@ -21,6 +21,9 @@ export class Orders {
   protected readonly loading = signal(true);
   protected readonly expandedPixId = signal<string | null>(null);
   protected readonly copiedKey = signal<string | null>(null);
+  protected readonly notifyingPixId = signal<string | null>(null);
+  protected readonly pixActionError = signal('');
+  protected readonly pixActionMessage = signal('');
 
   constructor() {
     void this.loadData();
@@ -39,6 +42,24 @@ export class Orders {
 
   protected togglePix(orderId: string): void {
     this.expandedPixId.update((cur) => (cur === orderId ? null : orderId));
+  }
+
+  protected async notifyPix(order: OrderSummary): Promise<void> {
+    if (this.notifyingPixId()) return;
+    this.notifyingPixId.set(order.id);
+    this.pixActionError.set('');
+    this.pixActionMessage.set('');
+    const result = await this.cart.notifyPixPayment(order);
+    this.notifyingPixId.set(null);
+    if (!result.ok || !result.order) {
+      this.pixActionError.set(result.message ?? 'Não foi possível avisar a loja agora.');
+      return;
+    }
+    const updated = result.order;
+    this.orders.update((rows) => rows.map((row) => (row.id === updated.id ? updated : row)));
+    this.pixActionMessage.set(
+      `Avisamos a loja que o Pix do pedido ${updated.id} foi feito. Aguarde a confirmação.`,
+    );
   }
 
   protected safeQr(order: OrderSummary): SafeHtml | null {
@@ -76,6 +97,9 @@ export class Orders {
   protected statusLabel(order: OrderSummary): string {
     if (order.payment?.status === 'pago' || order.status === 'confirmado') {
       return 'Confirmado · Pago';
+    }
+    if (order.payment?.status === 'pagamento_informado') {
+      return 'Pagamento informado';
     }
     return 'Aguardando pagamento';
   }

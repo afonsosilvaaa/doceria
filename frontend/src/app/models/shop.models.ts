@@ -74,10 +74,23 @@ export interface SavedAddress {
   reference: string;
 }
 
+export interface DeliveryFee {
+  id: number;
+  neighborhood: string;
+  normalizedNeighborhood: string;
+  fee: number;
+  updatedAt?: string;
+}
+
+export interface DeliveryFeeTable {
+  defaultFee: number;
+  fees: DeliveryFee[];
+}
+
 export interface PaymentInfo {
   method: PaymentMethod;
   changeFor: number | null;
-  status?: 'aguardando_pagamento' | 'pago';
+  status?: 'aguardando_pagamento' | 'pagamento_informado' | 'pago';
   checkoutUrl?: string | null;
   mpPaymentId?: string | null;
 }
